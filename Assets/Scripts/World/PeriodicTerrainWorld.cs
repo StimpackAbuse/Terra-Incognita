@@ -19,6 +19,20 @@ namespace TerraIncognita.World
         [SerializeField] private float heightOffset = 4f;
         [SerializeField] private float heightAmplitude = 18f;
 
+        [Header("Elevation Levels")]
+        [SerializeField, Min(2)] private int maximumElevationLevel = 4;
+        [SerializeField, Min(0.01f)] private float elevationCellSize = 16f;
+        [SerializeField, Min(0f)] private float elevationHeightStep = 4f;
+        [SerializeField, Range(0f, 1f)] private float rampChance = 0.35f;
+        [SerializeField, Min(1f)] private float minimumRampSpacingCells = 1.4f;
+        [SerializeField, Min(1)] private int rampRunCells = 1;
+        [SerializeField, Min(1)] private int minimumRampWidthCells = 2;
+        [SerializeField, Min(1)] private int maximumRampWidthCells = 3;
+        [SerializeField, Min(1)] private int elevationNoiseCycles = 2;
+        [SerializeField, Min(0f)] private float elevationWarpStrength = 20f;
+        [SerializeField, Min(1)] private int minimumElevationRegionWidthCells = 3;
+        [SerializeField, Min(1)] private int minimumElevationRegionDepthCells = 3;
+
         [Header("Periodic Perlin Noise")]
         [SerializeField] private int baseCycles = 3;
         [SerializeField, Range(1, 8)] private int octaveCount = 4;
@@ -40,14 +54,27 @@ namespace TerraIncognita.World
         private readonly List<Vector2Int> chunksToRemove = new();
         private readonly ChunkDistanceComparer chunkDistanceComparer = new();
         private PeriodicTerrainNoise noise;
+        private PeriodicTerrainNoise elevationNoise;
+        private PeriodicTerrainElevationMap elevationMap;
         private Transform chunkRoot;
         private Transform navigationInterest;
         private int chunkVersion;
         private float nextWrapDiagnosticTime;
+        private int elevationCellsPerChunk;
+        private int meshSamplesPerElevationCell;
 
         public float WorldWidth => worldWidth;
         public float SeaLevel => seaLevel;
         public float ChunkSize => chunkSize;
+        public float ElevationCellSize => elevationCellSize;
+        public float ElevationHeightStep => elevationHeightStep;
+        public int MaximumElevationLevel => maximumElevationLevel;
+        public float MinimumRampSpacingCells => minimumRampSpacingCells;
+        public int RampRunCells => rampRunCells;
+        public int MinimumRampWidthCells => minimumRampWidthCells;
+        public int MaximumRampWidthCells => maximumRampWidthCells;
+        public int MinimumElevationRegionWidthCells => minimumElevationRegionWidthCells;
+        public int MinimumElevationRegionDepthCells => minimumElevationRegionDepthCells;
         public int ActiveChunkCount => chunks.Count;
         public int PooledChunkCount => chunkPool.Count;
         public int ChunkVersion => chunkVersion;
@@ -92,8 +119,12 @@ namespace TerraIncognita.World
             worldWidth = Mathf.Max(1f, worldWidth);
             chunkSize = Mathf.Max(1f, chunkSize);
             chunkResolution = Mathf.Max(2, chunkResolution);
+            worldWidth = Mathf.Max(
+                chunkSize,
+                Mathf.Round(worldWidth / chunkSize) * chunkSize);
             baseCycles = Mathf.Max(1, baseCycles);
             octaveCount = Mathf.Clamp(octaveCount, 1, 8);
+            NormalizeElevationSettings();
             noise = new PeriodicTerrainNoise(
                 seed,
                 worldWidth,
@@ -103,6 +134,7 @@ namespace TerraIncognita.World
                 heightOffset,
                 heightAmplitude,
                 seaLevel);
+            CreateElevationMap();
 
             GameObject root = new GameObject("Generated Terrain Chunks");
             chunkRoot = root.transform;
@@ -129,12 +161,43 @@ namespace TerraIncognita.World
         public float GetHeight(float worldX, float worldZ)
         {
             EnsureNoiseInitialized();
+            float baseHeight = noise.GetHeight(worldX, worldZ);
+            if (baseHeight <= seaLevel)
+                return baseHeight;
+
+            ElevationCellData cell = GetElevationCellData(worldX, worldZ);
+            int cellX = Mathf.FloorToInt(worldX / elevationCellSize);
+            int cellZ = Mathf.FloorToInt(worldZ / elevationCellSize);
+            return baseHeight + elevationMap.GetHeightOffset(
+                cell,
+                cellX,
+                cellZ,
+                worldX,
+                worldZ);
+        }
+
+        public float GetBaseHeight(float worldX, float worldZ)
+        {
+            EnsureNoiseInitialized();
             return noise.GetHeight(worldX, worldZ);
+        }
+
+        public int GetElevationLevel(float worldX, float worldZ)
+        {
+            return GetElevationCellData(worldX, worldZ).ElevationLevel;
+        }
+
+        public ElevationCellData GetElevationCellData(float worldX, float worldZ)
+        {
+            EnsureNoiseInitialized();
+            return elevationMap.GetCell(
+                Mathf.FloorToInt(worldX / elevationCellSize),
+                Mathf.FloorToInt(worldZ / elevationCellSize));
         }
 
         public bool IsOcean(float worldX, float worldZ)
         {
-            return GetHeight(worldX, worldZ) <= seaLevel;
+            return GetBaseHeight(worldX, worldZ) <= seaLevel;
         }
 
         public Vector3 GetNearestWrappedPosition(Vector3 origin, Vector3 destination)
@@ -342,29 +405,122 @@ namespace TerraIncognita.World
                 key.x,
                 key.y,
                 chunkSize,
+                worldWidth,
                 chunkResolution,
                 seaLevel,
                 noise,
                 terrainMaterial,
                 oceanMaterial,
-                createTerrainColliders);
+                createTerrainColliders,
+                elevationMap,
+                elevationCellsPerChunk,
+                meshSamplesPerElevationCell);
             chunks.Add(key, chunk);
         }
 
         private void EnsureNoiseInitialized()
         {
-            if (noise != null)
+            if (noise != null && elevationMap != null)
                 return;
 
-            noise = new PeriodicTerrainNoise(
-                seed,
+            if (noise == null)
+            {
+                noise = new PeriodicTerrainNoise(
+                    seed,
+                    worldWidth,
+                    baseCycles,
+                    octaveCount,
+                    persistence,
+                    heightOffset,
+                    heightAmplitude,
+                    seaLevel);
+            }
+
+            NormalizeElevationSettings();
+            CreateElevationMap();
+        }
+
+        private void CreateElevationMap()
+        {
+            elevationNoise = new PeriodicTerrainNoise(
+                unchecked(seed ^ 0x5F356495),
                 worldWidth,
-                baseCycles,
-                octaveCount,
-                persistence,
-                heightOffset,
-                heightAmplitude,
+                elevationNoiseCycles,
+                1,
+                0f,
+                0f,
+                1f,
                 seaLevel);
+            int warpCycles = Mathf.Max(1, elevationNoiseCycles + 1);
+            PeriodicTerrainNoise elevationWarpNoiseX = new PeriodicTerrainNoise(
+                unchecked(seed ^ 0x2C9277B5),
+                worldWidth,
+                warpCycles,
+                1,
+                0f,
+                0f,
+                1f,
+                seaLevel);
+            PeriodicTerrainNoise elevationWarpNoiseZ = new PeriodicTerrainNoise(
+                unchecked(seed ^ 0x6E624EB7),
+                worldWidth,
+                warpCycles,
+                1,
+                0f,
+                0f,
+                1f,
+                seaLevel);
+            elevationMap = new PeriodicTerrainElevationMap(
+                noise,
+                elevationNoise,
+                elevationWarpNoiseX,
+                elevationWarpNoiseZ,
+                worldWidth,
+                elevationCellSize,
+                maximumElevationLevel,
+                elevationHeightStep,
+                seaLevel,
+                rampChance,
+                minimumRampSpacingCells,
+                rampRunCells,
+                minimumRampWidthCells,
+                maximumRampWidthCells,
+                elevationWarpStrength,
+                minimumElevationRegionWidthCells,
+                minimumElevationRegionDepthCells);
+        }
+
+        private void NormalizeElevationSettings()
+        {
+            maximumElevationLevel = Mathf.Max(2, maximumElevationLevel);
+            elevationHeightStep = Mathf.Max(0f, elevationHeightStep);
+            elevationNoiseCycles = Mathf.Max(1, elevationNoiseCycles);
+            rampChance = Mathf.Clamp01(rampChance);
+            minimumRampSpacingCells = Mathf.Max(1f, minimumRampSpacingCells);
+            rampRunCells = Mathf.Max(1, rampRunCells);
+            minimumRampWidthCells = Mathf.Max(1, minimumRampWidthCells);
+            maximumRampWidthCells = Mathf.Max(
+                minimumRampWidthCells,
+                maximumRampWidthCells);
+            elevationWarpStrength = Mathf.Max(0f, elevationWarpStrength);
+            minimumElevationRegionWidthCells = Mathf.Max(
+                1,
+                minimumElevationRegionWidthCells);
+            minimumElevationRegionDepthCells = Mathf.Max(
+                1,
+                minimumElevationRegionDepthCells);
+
+            int maximumCellsPerChunk = Mathf.Max(1, chunkResolution);
+            int cellsPerChunk = Mathf.Clamp(
+                Mathf.RoundToInt(chunkSize / Mathf.Max(0.01f, elevationCellSize)),
+                1,
+                maximumCellsPerChunk);
+            while (chunkResolution % cellsPerChunk != 0)
+                cellsPerChunk--;
+
+            elevationCellsPerChunk = cellsPerChunk;
+            elevationCellSize = chunkSize / cellsPerChunk;
+            meshSamplesPerElevationCell = chunkResolution / cellsPerChunk;
         }
 
         private void OnValidate()
@@ -379,6 +535,7 @@ namespace TerraIncognita.World
             octaveCount = Mathf.Clamp(octaveCount, 1, 8);
             persistence = Mathf.Clamp01(persistence);
             heightAmplitude = Mathf.Max(0f, heightAmplitude);
+            NormalizeElevationSettings();
             extraChunkMargin = Mathf.Max(0, extraChunkMargin);
             maxChunksPerFrame = Mathf.Max(1, maxChunksPerFrame);
         }

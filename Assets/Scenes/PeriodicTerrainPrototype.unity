@@ -460,12 +460,24 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.PeriodicTerrainWorld
   targetCamera: {fileID: 923634906}
-  worldWidth: 256
-  seed: 13579
+  worldWidth: 1024
+  seed: 1596428949
   seaLevel: 0
   heightOffset: 4
   heightAmplitude: 18
-  baseCycles: 3
+  maximumElevationLevel: 4
+  elevationCellSize: 16
+  elevationHeightStep: 4
+  rampChance: 0.35
+  minimumRampSpacingCells: 1.4
+  rampRunCells: 1
+  minimumRampWidthCells: 2
+  maximumRampWidthCells: 4
+  elevationNoiseCycles: 4
+  elevationWarpStrength: 20
+  minimumElevationRegionWidthCells: 3
+  minimumElevationRegionDepthCells: 3
+  baseCycles: 4
   octaveCount: 4
   persistence: 0.5
   chunkSize: 32
