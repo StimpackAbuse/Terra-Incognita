@@ -137,22 +137,7 @@ namespace TerraIncognita.EditorTools
                 }
 
                 if (meshCollider.sharedMesh == null)
-                {
-                    if (meshCollider.enabled)
-                    {
-                        throw new InvalidOperationException(
-                            $"An empty land mesh collider is enabled on {chunk.name}.");
-                    }
-
                     continue;
-                }
-
-                if (meshCollider.sharedMesh.vertexCount == 0)
-                {
-                    throw new InvalidOperationException(
-                        $"An empty land mesh is assigned to the collider on {chunk.name}.");
-                }
-
                 if (meshCollider.sharedMesh == meshFilter.sharedMesh)
                     throw new InvalidOperationException(
                         $"The full terrain mesh is still walkable under the ocean on {chunk.name}.");
@@ -171,10 +156,8 @@ namespace TerraIncognita.EditorTools
                 throw new InvalidOperationException("No active chunk contains a land-only collider.");
 
             ValidateWrappedNavigationCoordinates(world);
-            ValidateElevationData(world);
             ValidateNavMeshExcludesOcean(world);
-            ValidateNavMeshElevationTransitions(world, chunkRoot);
-            ValidatePeriodicTerrainSeam(world);
+            ValidateChunkSeams(chunkRoot, world.ChunkSize);
             var originalChunkIds = new HashSet<int>();
             for (int i = 0; i < chunkRoot.childCount; i++)
             {
@@ -216,775 +199,70 @@ namespace TerraIncognita.EditorTools
                 $"{landColliderCount} land colliders, {reusedChunkCount} chunks reused across the seam.");
         }
 
-        [MenuItem("Tools/Terra Incognita/Validate Elevation and Ramps")]
-        public static void ValidateElevationAndRamps()
-        {
-            if (EditorApplication.isPlaying)
-                throw new InvalidOperationException("Run elevation validation outside Play Mode.");
-
-            PeriodicTerrainWorld source =
-                UnityEngine.Object.FindFirstObjectByType<PeriodicTerrainWorld>();
-            if (source == null)
-                throw new InvalidOperationException("The active scene has no PeriodicTerrainWorld.");
-
-            Scene activeScene = SceneManager.GetActiveScene();
-            Scene validationScene = EditorSceneManager.NewScene(
-                NewSceneSetup.EmptyScene,
-                NewSceneMode.Additive);
-            GameObject temporaryWorldObject = UnityEngine.Object.Instantiate(source.gameObject);
-            temporaryWorldObject.name = "Temporary Elevation Validation";
-            SceneManager.MoveGameObjectToScene(temporaryWorldObject, validationScene);
-            SceneManager.SetActiveScene(activeScene);
-            PeriodicTerrainWorld world =
-                temporaryWorldObject.GetComponent<PeriodicTerrainWorld>();
-            NavMeshSurface surface = null;
-
-            try
-            {
-                SetPrivateField(world, "maxChunksPerFrame", int.MaxValue);
-                InvokePrivate(world, "Awake");
-                world.RefreshChunks();
-
-                if (!world.AreRequiredChunksLoaded)
-                    throw new InvalidOperationException("Validation terrain chunks did not finish loading.");
-
-                ValidateElevationData(world);
-                ValidatePeriodicTerrainSeam(world);
-
-                surface = temporaryWorldObject.GetComponent<NavMeshSurface>();
-                if (surface == null)
-                    surface = temporaryWorldObject.AddComponent<NavMeshSurface>();
-                surface.agentTypeID = 0;
-                surface.collectObjects = CollectObjects.All;
-                surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
-                surface.layerMask = ~(1 << 2);
-                surface.ignoreNavMeshAgent = true;
-
-                ValidateNavMeshExcludesOcean(world);
-                ValidateNavMeshElevationTransitions(
-                    world,
-                    temporaryWorldObject.transform.Find("Generated Terrain Chunks"));
-
-                Debug.Log(
-                    "[PeriodicTerrainPrototypeSetup] Elevation and ramp validation passed.");
-            }
-            finally
-            {
-                if (surface != null)
-                    surface.RemoveData();
-                UnityEngine.Object.DestroyImmediate(temporaryWorldObject);
-                EditorSceneManager.CloseScene(validationScene, true);
-                SceneManager.SetActiveScene(activeScene);
-            }
-        }
-
-        private static void ValidatePeriodicTerrainSeam(PeriodicTerrainWorld world)
+        private static void ValidateChunkSeams(Transform chunkRoot, float chunkSize)
         {
             float maximumHeightError = 0f;
             float maximumNormalError = 0f;
-            float halfWidth = world.WorldWidth * 0.5f;
-            const float sampleStep = 0.25f;
+            int matchedEdges = 0;
 
-            for (int zIndex = -8; zIndex <= 8; zIndex++)
+            for (int i = 0; i < chunkRoot.childCount; i++)
             {
-                float z = zIndex * world.ElevationCellSize;
-                for (int xIndex = 0; xIndex <= 16; xIndex++)
+                Transform leftChunk = chunkRoot.GetChild(i);
+                PeriodicTerrainChunk leftComponent =
+                    leftChunk.GetComponent<PeriodicTerrainChunk>();
+                if (leftComponent == null || !leftChunk.gameObject.activeSelf)
+                    continue;
+
+                for (int j = 0; j < chunkRoot.childCount; j++)
                 {
-                    float x = -halfWidth + xIndex * (world.WorldWidth / 16f);
-                    maximumHeightError = Mathf.Max(
-                        maximumHeightError,
-                        Mathf.Abs(world.GetHeight(x, z) -
-                                  world.GetHeight(x + world.WorldWidth, z)));
-                    Vector3 leftNormal = GetTerrainNormal(world, x, z, sampleStep);
-                    Vector3 rightNormal = GetTerrainNormal(
-                        world,
-                        x + world.WorldWidth,
-                        z,
-                        sampleStep);
-                    maximumNormalError = Mathf.Max(
-                        maximumNormalError,
-                        Vector3.Distance(leftNormal, rightNormal));
-                }
-            }
-
-            if (maximumHeightError > 0.0001f || maximumNormalError > 0.001f)
-            {
-                throw new InvalidOperationException(
-                    $"Periodic terrain seam validation failed: height={maximumHeightError}, " +
-                    $"normal={maximumNormalError}.");
-            }
-        }
-
-        private static Vector3 GetTerrainNormal(
-            PeriodicTerrainWorld world,
-            float x,
-            float z,
-            float sampleStep)
-        {
-            float left = world.GetHeight(x - sampleStep, z);
-            float right = world.GetHeight(x + sampleStep, z);
-            float down = world.GetHeight(x, z - sampleStep);
-            float up = world.GetHeight(x, z + sampleStep);
-            return new Vector3(
-                left - right,
-                sampleStep * 2f,
-                down - up).normalized;
-        }
-
-        private static void ValidateElevationData(PeriodicTerrainWorld world)
-        {
-            var observedLevels = new HashSet<int>();
-            var rampOrigins = new Dictionary<Vector2Int, ElevationCellData>();
-            var sampledCells = new Dictionary<Vector2Int, ElevationCellData>();
-            var rampWidths = new HashSet<int>();
-            int cellCount = Mathf.RoundToInt(world.WorldWidth / world.ElevationCellSize);
-            int zStart = -cellCount;
-            int zEnd = cellCount;
-            int elevatedCellCount = 0;
-            if (world.MinimumElevationRegionWidthCells < 1 ||
-                world.MinimumElevationRegionDepthCells < 1)
-            {
-                throw new InvalidOperationException(
-                    "Minimum elevation region width and depth must both be at least one cell.");
-            }
-
-            for (int z = zStart; z < zEnd; z++)
-            {
-                for (int x = 0; x < cellCount; x++)
-                {
-                    float worldX = (x + 0.5f) * world.ElevationCellSize;
-                    float worldZ = (z + 0.5f) * world.ElevationCellSize;
-                    ElevationCellData cell =
-                        world.GetElevationCellData(worldX, worldZ);
-                    if (cell.ElevationLevel == 0)
+                    Transform rightChunk = chunkRoot.GetChild(j);
+                    if (!rightChunk.gameObject.activeSelf ||
+                        Mathf.Abs(leftChunk.position.x + chunkSize - rightChunk.position.x) > 0.001f ||
+                        Mathf.Abs(leftChunk.position.z - rightChunk.position.z) > 0.001f)
+                    {
                         continue;
-
-                    observedLevels.Add(cell.ElevationLevel);
-                    sampledCells[new Vector2Int(x, z)] = cell;
-                    if (cell.ElevationLevel > 1)
-                        elevatedCellCount++;
-
-                    if (cell.IsRamp)
-                    {
-                        float rampBaseHeight =
-                            (cell.RampFromLevel - 1) * world.ElevationHeightStep;
-                        float expectedRampStart = rampBaseHeight +
-                            world.ElevationHeightStep *
-                            (cell.RampRunCells - cell.RampRunIndex - 1) /
-                            cell.RampRunCells;
-                        float expectedRampEnd = rampBaseHeight +
-                            world.ElevationHeightStep *
-                            (cell.RampRunCells - cell.RampRunIndex) /
-                            cell.RampRunCells;
-                        if (cell.RampFromLevel != cell.ElevationLevel ||
-                            cell.RampToLevel != cell.RampFromLevel + 1 ||
-                            cell.RampEndHeightOffset <= cell.RampStartHeightOffset ||
-                            Mathf.Abs(cell.RampStartHeightOffset - expectedRampStart) > 0.001f ||
-                            Mathf.Abs(cell.RampEndHeightOffset - expectedRampEnd) > 0.001f ||
-                            cell.RampRunCells != world.RampRunCells ||
-                            cell.RampWidthCells < world.MinimumRampWidthCells ||
-                            cell.RampWidthCells > world.MaximumRampWidthCells ||
-                            cell.RampRunIndex < 0 ||
-                            cell.RampRunIndex >= cell.RampRunCells ||
-                            cell.RampWidthIndex < 0 ||
-                            cell.RampWidthIndex >= cell.RampWidthCells)
-                        {
-                            throw new InvalidOperationException(
-                                "A generated ramp has invalid levels, dimensions, or height endpoints.");
-                        }
-
-                        Vector2Int perpendicular = new Vector2Int(
-                            -cell.RampDirection.y,
-                            cell.RampDirection.x);
-                        int widthStart = -(cell.RampWidthCells - 1) / 2;
-                        int lateralOffset = widthStart + cell.RampWidthIndex;
-                        int expectedX = Modulo(
-                            cell.RampOriginCell.x -
-                            cell.RampDirection.x * cell.RampRunIndex +
-                            perpendicular.x * lateralOffset,
-                            cellCount);
-                        int expectedZ = cell.RampOriginCell.y -
-                                        cell.RampDirection.y * cell.RampRunIndex +
-                                        perpendicular.y * lateralOffset;
-                        if (expectedX != x || expectedZ != z)
-                            throw new InvalidOperationException("A ramp segment is detached from its origin.");
-
-                        rampOrigins[cell.RampOriginCell] = cell;
-                        rampWidths.Add(cell.RampWidthCells);
                     }
 
-                    for (int direction = 0; direction < 2; direction++)
+                    Mesh leftMesh = leftChunk.GetComponent<MeshFilter>().sharedMesh;
+                    Mesh rightMesh = rightChunk.GetComponent<MeshFilter>().sharedMesh;
+                    Vector3[] leftVertices = leftMesh.vertices;
+                    Vector3[] rightVertices = rightMesh.vertices;
+                    Vector3[] leftNormals = leftMesh.normals;
+                    Vector3[] rightNormals = rightMesh.normals;
+                    int side = Mathf.RoundToInt(Mathf.Sqrt(leftVertices.Length));
+                    if (side * side != leftVertices.Length ||
+                        rightVertices.Length != leftVertices.Length)
                     {
-                        int neighborX = x + (direction == 0 ? 1 : 0);
-                        int neighborZ = z + (direction == 1 ? 1 : 0);
-                        ElevationCellData neighbor = world.GetElevationCellData(
-                            (neighborX + 0.5f) * world.ElevationCellSize,
-                            (neighborZ + 0.5f) * world.ElevationCellSize);
-                        if (neighbor.ElevationLevel > 0 &&
-                            Mathf.Abs(cell.ElevationLevel - neighbor.ElevationLevel) > 1)
-                        {
-                            throw new InvalidOperationException(
-                                $"Adjacent generated elevation regions skip an intermediate level: " +
-                                $"cell=({x},{z}) level={cell.ElevationLevel}, " +
-                                $"neighbor=({neighborX},{neighborZ}) level={neighbor.ElevationLevel}.");
-                        }
+                        throw new InvalidOperationException("A terrain chunk has an unexpected vertex layout.");
                     }
+
+                    for (int row = 0; row < side; row++)
+                    {
+                        int leftIndex = row * side + side - 1;
+                        int rightIndex = row * side;
+                        maximumHeightError = Mathf.Max(
+                            maximumHeightError,
+                            Mathf.Abs(leftVertices[leftIndex].y - rightVertices[rightIndex].y));
+                        maximumNormalError = Mathf.Max(
+                            maximumNormalError,
+                            Vector3.Distance(leftNormals[leftIndex], rightNormals[rightIndex]));
+                    }
+
+                    matchedEdges++;
                 }
             }
 
-            var levels = new List<int>(observedLevels);
-            levels.Sort();
-            int unreachableElevatedCells = CountUnreachableElevatedCells(
-                sampledCells,
-                cellCount,
-                zStart,
-                zEnd,
-                out int[] unreachableByLevel);
-            int rampCount = rampOrigins.Count;
-            Debug.Log(
-                $"[PeriodicTerrainPrototypeSetup] Elevation distribution: " +
-                $"levels={string.Join(",", levels)}, ramps={rampCount}, " +
-                $"rampWidths={string.Join(",", new List<int>(rampWidths))} cells, " +
-                $"rampRun={world.RampRunCells} cells, " +
-                $"minimumRegion={world.MinimumElevationRegionWidthCells}x" +
-                $"{world.MinimumElevationRegionDepthCells} cells, " +
-                $"unreachableElevatedCells={unreachableElevatedCells}/{elevatedCellCount}, " +
-                $"unreachableByLevel={string.Join(",", unreachableByLevel)}.");
-
-            var rampData = new List<ElevationCellData>(rampOrigins.Values);
-            for (int firstIndex = 0; firstIndex < rampData.Count; firstIndex++)
-            {
-                for (int secondIndex = firstIndex + 1; secondIndex < rampData.Count; secondIndex++)
-                {
-                    if (!RampsAreSeparated(
-                            rampData[firstIndex],
-                            rampData[secondIndex],
-                            world.MinimumRampSpacingCells,
-                            cellCount))
-                    {
-                        throw new InvalidOperationException(
-                            "Generated ramp footprints violate the configured minimum spacing.");
-                    }
-                }
-            }
-
-            bool allLevelsGenerated = true;
-            for (int level = 1; level <= world.MaximumElevationLevel; level++)
-            {
-                if (!observedLevels.Contains(level))
-                    allLevelsGenerated = false;
-            }
-
-            float unreachableRatio = elevatedCellCount == 0
-                ? 1f
-                : unreachableElevatedCells / (float)elevatedCellCount;
-            bool rampWidthsAreVariable = world.MaximumRampWidthCells >
-                                         world.MinimumRampWidthCells;
-            if (!allLevelsGenerated || rampCount == 0 ||
-                (rampWidthsAreVariable && rampWidths.Count < 2) ||
-                unreachableRatio > 0.2f)
+            if (matchedEdges == 0 || maximumHeightError > 0.0001f || maximumNormalError > 0.0001f)
             {
                 throw new InvalidOperationException(
-                    $"Elevation generation failed distribution or reachability checks: " +
-                    $"levels={string.Join(",", levels)}, expected=1-{world.MaximumElevationLevel}, " +
-                    $"ramps={rampCount}, rampWidths={rampWidths.Count}, " +
-                    $"unreachableElevatedCells={unreachableElevatedCells}/{elevatedCellCount}.");
+                    $"Terrain chunk seam validation failed: height={maximumHeightError}, " +
+                    $"normal={maximumNormalError}, edges={matchedEdges}.");
             }
-        }
-
-        private static int CountUnreachableElevatedCells(
-            Dictionary<Vector2Int, ElevationCellData> cells,
-            int cellCount,
-            int zStart,
-            int zEnd,
-            out int[] unreachableByLevel)
-        {
-            Vector2Int[] directions =
-            {
-                Vector2Int.right,
-                Vector2Int.left,
-                Vector2Int.up,
-                Vector2Int.down
-            };
-            var landComponents = new HashSet<Vector2Int>();
-            var componentFrontier = new Queue<Vector2Int>();
-            var elevationFrontier = new Queue<Vector2Int>();
-            var reachable = new HashSet<Vector2Int>();
-            foreach (KeyValuePair<Vector2Int, ElevationCellData> entry in cells)
-            {
-                if (!landComponents.Add(entry.Key))
-                    continue;
-
-                var component = new List<Vector2Int>();
-                int minimumLevel = entry.Value.ElevationLevel;
-                componentFrontier.Enqueue(entry.Key);
-                while (componentFrontier.Count > 0)
-                {
-                    Vector2Int current = componentFrontier.Dequeue();
-                    ElevationCellData currentCell = cells[current];
-                    component.Add(current);
-                    minimumLevel = Mathf.Min(minimumLevel, currentCell.ElevationLevel);
-                    foreach (Vector2Int direction in directions)
-                    {
-                        int nextX = Modulo(current.x + direction.x, cellCount);
-                        int nextZ = current.y + direction.y;
-                        if (nextZ < zStart || nextZ >= zEnd)
-                            continue;
-
-                        var next = new Vector2Int(nextX, nextZ);
-                        if (cells.ContainsKey(next) && landComponents.Add(next))
-                            componentFrontier.Enqueue(next);
-                    }
-                }
-
-                foreach (Vector2Int position in component)
-                {
-                    if (cells[position].ElevationLevel != minimumLevel)
-                        continue;
-
-                    reachable.Add(position);
-                    elevationFrontier.Enqueue(position);
-                }
-
-                while (elevationFrontier.Count > 0)
-                {
-                    Vector2Int current = elevationFrontier.Dequeue();
-                    ElevationCellData currentCell = cells[current];
-                    foreach (Vector2Int direction in directions)
-                    {
-                        int nextX = Modulo(current.x + direction.x, cellCount);
-                        int nextZ = current.y + direction.y;
-                        if (nextZ < zStart || nextZ >= zEnd)
-                            continue;
-
-                        var next = new Vector2Int(nextX, nextZ);
-                        if (reachable.Contains(next) ||
-                            !cells.TryGetValue(next, out ElevationCellData nextCell) ||
-                            !CanTraverseElevationEdge(currentCell, nextCell, direction))
-                        {
-                            continue;
-                        }
-
-                        reachable.Add(next);
-                        elevationFrontier.Enqueue(next);
-                    }
-                }
-            }
-
-            unreachableByLevel = new int[cells.Count == 0
-                ? 1
-                : Mathf.Max(2, 1 + GetMaximumElevationLevel(cells))];
-            int unreachable = 0;
-            foreach (KeyValuePair<Vector2Int, ElevationCellData> entry in cells)
-            {
-                if (entry.Value.ElevationLevel > 1 && !reachable.Contains(entry.Key))
-                {
-                    unreachable++;
-                    unreachableByLevel[entry.Value.ElevationLevel]++;
-                }
-            }
-
-            return unreachable;
-        }
-
-        private static int GetMaximumElevationLevel(
-            Dictionary<Vector2Int, ElevationCellData> cells)
-        {
-            int maximum = 0;
-            foreach (ElevationCellData cell in cells.Values)
-                maximum = Mathf.Max(maximum, cell.ElevationLevel);
-            return maximum;
-        }
-
-        private static bool RampsAreSeparated(
-            ElevationCellData first,
-            ElevationCellData second,
-            float minimumSpacing,
-            int cellCount)
-        {
-            float minimumDistanceSquared = minimumSpacing * minimumSpacing;
-            for (int firstRun = 0; firstRun < first.RampRunCells; firstRun++)
-            {
-                for (int firstWidth = 0;
-                     firstWidth < first.RampWidthCells;
-                     firstWidth++)
-                {
-                    Vector2Int firstCell = GetRampFootprintCell(
-                        first,
-                        firstRun,
-                        firstWidth);
-                    for (int secondRun = 0; secondRun < second.RampRunCells; secondRun++)
-                    {
-                        for (int secondWidth = 0;
-                             secondWidth < second.RampWidthCells;
-                             secondWidth++)
-                        {
-                            Vector2Int secondCell = GetRampFootprintCell(
-                                second,
-                                secondRun,
-                                secondWidth);
-                            int deltaX = Mathf.Abs(
-                                Modulo(firstCell.x - secondCell.x, cellCount));
-                            deltaX = Mathf.Min(deltaX, cellCount - deltaX);
-                            int deltaZ = firstCell.y - secondCell.y;
-                            if (deltaX * deltaX + deltaZ * deltaZ <
-                                minimumDistanceSquared)
-                            {
-                                return false;
-                            }
-                        }
-                    }
-                }
-            }
-
-            return true;
-        }
-
-        private static Vector2Int GetRampFootprintCell(
-            ElevationCellData ramp,
-            int runIndex,
-            int widthIndex)
-        {
-            Vector2Int perpendicular = new Vector2Int(
-                -ramp.RampDirection.y,
-                ramp.RampDirection.x);
-            int widthStart = -(ramp.RampWidthCells - 1) / 2;
-            int lateralOffset = widthStart + widthIndex;
-            return new Vector2Int(
-                ramp.RampOriginCell.x -
-                ramp.RampDirection.x * runIndex +
-                perpendicular.x * lateralOffset,
-                ramp.RampOriginCell.y -
-                ramp.RampDirection.y * runIndex +
-                perpendicular.y * lateralOffset);
-        }
-
-        private static int Modulo(int value, int divisor)
-        {
-            int result = value % divisor;
-            return result < 0 ? result + divisor : result;
-        }
-
-        private static void ValidateNavMeshElevationTransitions(
-            PeriodicTerrainWorld world,
-            Transform chunkRoot)
-        {
-            NavMeshBuildSettings settings = NavMesh.GetSettingsByID(0);
-            if (world.ElevationHeightStep <= settings.agentClimb)
-            {
-                throw new InvalidOperationException(
-                    $"Elevation height step {world.ElevationHeightStep:F2} m does not exceed " +
-                    $"the NavMesh climb {settings.agentClimb:F2} m.");
-            }
-
-            bool foundConnectedRamp = false;
-            bool foundBlockedCliff = false;
-            int cellsPerChunk = Mathf.RoundToInt(world.ChunkSize / world.ElevationCellSize);
-
-            for (int chunkIndex = 0; chunkIndex < chunkRoot.childCount; chunkIndex++)
-            {
-                Transform chunk = chunkRoot.GetChild(chunkIndex);
-                if (!chunk.gameObject.activeSelf ||
-                    chunk.GetComponent<PeriodicTerrainChunk>() == null)
-                {
-                    continue;
-                }
-
-                int startCellX = Mathf.RoundToInt(chunk.position.x / world.ElevationCellSize);
-                int startCellZ = Mathf.RoundToInt(chunk.position.z / world.ElevationCellSize);
-                for (int z = 0; z < cellsPerChunk; z++)
-                {
-                    for (int x = 0; x < cellsPerChunk; x++)
-                    {
-                        int cellX = startCellX + x;
-                        int cellZ = startCellZ + z;
-                        float cellOriginX = cellX * world.ElevationCellSize;
-                        float cellOriginZ = cellZ * world.ElevationCellSize;
-                        float centerX = cellOriginX + world.ElevationCellSize * 0.5f;
-                        float centerZ = cellOriginZ + world.ElevationCellSize * 0.5f;
-                        ElevationCellData cell = world.GetElevationCellData(centerX, centerZ);
-
-                        if (!foundConnectedRamp && cell.IsRamp &&
-                            TryValidateRampPath(
-                                world,
-                                cell,
-                                cellX,
-                                cellZ))
-                        {
-                            foundConnectedRamp = true;
-                        }
-
-                        if (foundBlockedCliff || cell.ElevationLevel == 0 || cell.IsRamp)
-                            continue;
-
-                        if (TryValidateBlockedCliff(
-                                world,
-                                cell,
-                                cellX,
-                                cellZ,
-                                Vector2Int.right) ||
-                            TryValidateBlockedCliff(
-                                world,
-                                cell,
-                                cellX,
-                                cellZ,
-                                Vector2Int.up))
-                        {
-                            foundBlockedCliff = true;
-                        }
-                    }
-                }
-
-                if (foundConnectedRamp && foundBlockedCliff)
-                    break;
-            }
-
-            if (!foundConnectedRamp || !foundBlockedCliff)
-            {
-                throw new InvalidOperationException(
-                    $"Elevation NavMesh validation failed: rampConnected={foundConnectedRamp}, " +
-                    $"cliffBlocked={foundBlockedCliff}.");
-            }
-
-            if (!TryValidateMultiLevelRampPath(world, chunkRoot))
-            {
-                throw new InvalidOperationException(
-                    "The NavMesh did not provide a complete path across at least two " +
-                    "ramp-connected elevation transitions.");
-            }
-        }
-
-        private static bool TryValidateMultiLevelRampPath(
-            PeriodicTerrainWorld world,
-            Transform chunkRoot)
-        {
-            if (world.MaximumElevationLevel < 3)
-                return false;
-
-            int cellsPerChunk = Mathf.RoundToInt(world.ChunkSize / world.ElevationCellSize);
-            var cells = new Dictionary<Vector2Int, ElevationCellData>();
-            for (int chunkIndex = 0; chunkIndex < chunkRoot.childCount; chunkIndex++)
-            {
-                Transform chunk = chunkRoot.GetChild(chunkIndex);
-                if (!chunk.gameObject.activeSelf ||
-                    chunk.GetComponent<PeriodicTerrainChunk>() == null)
-                {
-                    continue;
-                }
-
-                int startCellX = Mathf.RoundToInt(chunk.position.x / world.ElevationCellSize);
-                int startCellZ = Mathf.RoundToInt(chunk.position.z / world.ElevationCellSize);
-                for (int z = 0; z < cellsPerChunk; z++)
-                {
-                    for (int x = 0; x < cellsPerChunk; x++)
-                    {
-                        int cellX = startCellX + x;
-                        int cellZ = startCellZ + z;
-                        float centerX = (cellX + 0.5f) * world.ElevationCellSize;
-                        float centerZ = (cellZ + 0.5f) * world.ElevationCellSize;
-                        ElevationCellData cell =
-                            world.GetElevationCellData(centerX, centerZ);
-                        if (cell.ElevationLevel > 0)
-                            cells[new Vector2Int(cellX, cellZ)] = cell;
-                    }
-                }
-            }
-
-            var starts = new List<Vector2Int>();
-            foreach (KeyValuePair<Vector2Int, ElevationCellData> entry in cells)
-            {
-                if (entry.Value.ElevationLevel == 1)
-                    starts.Add(entry.Key);
-            }
-
-            Vector2Int[] directions =
-            {
-                Vector2Int.right,
-                Vector2Int.left,
-                Vector2Int.up,
-                Vector2Int.down
-            };
-            var path = new NavMeshPath();
-            var visited = new HashSet<Vector2Int>();
-            var frontier = new Queue<Vector2Int>();
-
-            foreach (Vector2Int start in starts)
-            {
-                visited.Clear();
-                frontier.Clear();
-                visited.Add(start);
-                frontier.Enqueue(start);
-                float startX = (start.x + 0.5f) * world.ElevationCellSize;
-                float startZ = (start.y + 0.5f) * world.ElevationCellSize;
-                if (!TrySampleLandNavMesh(
-                        world,
-                        new Vector3(startX, 0f, startZ),
-                        out Vector3 navStart))
-                {
-                    continue;
-                }
-
-                while (frontier.Count > 0)
-                {
-                    Vector2Int current = frontier.Dequeue();
-                    ElevationCellData currentCell = cells[current];
-                    foreach (Vector2Int direction in directions)
-                    {
-                        Vector2Int next = current + direction;
-                        if (!cells.TryGetValue(next, out ElevationCellData nextCell) ||
-                            !CanTraverseElevationEdge(
-                                currentCell,
-                                nextCell,
-                                direction))
-                        {
-                            continue;
-                        }
-
-                        if (visited.Contains(next))
-                            continue;
-                        visited.Add(next);
-
-                        if (nextCell.ElevationLevel >= 3)
-                        {
-                            float endX = (next.x + 0.5f) * world.ElevationCellSize;
-                            float endZ = (next.y + 0.5f) * world.ElevationCellSize;
-                            if (TrySampleLandNavMesh(
-                                    world,
-                                    new Vector3(endX, 0f, endZ),
-                                    out Vector3 navEnd) &&
-                                NavMesh.CalculatePath(
-                                    navStart,
-                                    navEnd,
-                                    NavMesh.AllAreas,
-                                    path) &&
-                                path.status == NavMeshPathStatus.PathComplete)
-                            {
-                                return true;
-                            }
-                        }
-
-                        frontier.Enqueue(next);
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        private static bool CanTraverseElevationEdge(
-            ElevationCellData source,
-            ElevationCellData destination,
-            Vector2Int direction)
-        {
-            if (source.ElevationLevel == destination.ElevationLevel)
-                return true;
-
-            bool sourceRampConnects = source.IsRamp &&
-                                      source.RampFromLevel == source.ElevationLevel &&
-                                      source.RampToLevel == destination.ElevationLevel &&
-                                      source.RampDirection == direction;
-            bool destinationRampConnects = destination.IsRamp &&
-                                          destination.RampFromLevel ==
-                                          destination.ElevationLevel &&
-                                          destination.RampToLevel ==
-                                          source.ElevationLevel &&
-                                          destination.RampDirection == -direction;
-            return sourceRampConnects || destinationRampConnects;
-        }
-
-        private static bool TryValidateRampPath(
-            PeriodicTerrainWorld world,
-            ElevationCellData cell,
-            int cellX,
-            int cellZ)
-        {
-            Vector3 direction = new Vector3(
-                cell.RampDirection.x,
-                0f,
-                cell.RampDirection.y);
-            Vector3 center = new Vector3(
-                (cellX + 0.5f) * world.ElevationCellSize,
-                0f,
-                (cellZ + 0.5f) * world.ElevationCellSize);
-            float distance = world.ElevationCellSize * 0.35f;
-            Vector3 start = center - direction * distance;
-            Vector3 end = center + direction * distance;
-            if (world.IsOcean(start.x, start.z) || world.IsOcean(end.x, end.z) ||
-                !TrySampleLandNavMesh(world, start, out Vector3 navStart) ||
-                !TrySampleLandNavMesh(world, end, out Vector3 navEnd))
-            {
-                return false;
-            }
-
-            var path = new NavMeshPath();
-            return !NavMesh.Raycast(navStart, navEnd, out _, NavMesh.AllAreas) &&
-                   NavMesh.CalculatePath(navStart, navEnd, NavMesh.AllAreas, path) &&
-                   path.status == NavMeshPathStatus.PathComplete;
-        }
-
-        private static bool TryValidateBlockedCliff(
-            PeriodicTerrainWorld world,
-            ElevationCellData cell,
-            int cellX,
-            int cellZ,
-            Vector2Int direction)
-        {
-            ElevationCellData neighbor = world.GetElevationCellData(
-                (cellX + direction.x + 0.5f) * world.ElevationCellSize,
-                (cellZ + direction.y + 0.5f) * world.ElevationCellSize);
-            if (neighbor.ElevationLevel == 0 ||
-                neighbor.ElevationLevel == cell.ElevationLevel ||
-                neighbor.IsRamp)
-            {
-                return false;
-            }
-
-            float halfCell = world.ElevationCellSize * 0.5f;
-            Vector3 center = new Vector3(
-                (cellX + 0.5f) * world.ElevationCellSize,
-                0f,
-                (cellZ + 0.5f) * world.ElevationCellSize);
-            Vector3 offset = new Vector3(direction.x, 0f, direction.y) *
-                             (halfCell - 0.5f);
-            Vector3 start = center + offset;
-            Vector3 end = center + offset * -1f +
-                          new Vector3(direction.x, 0f, direction.y) *
-                          (world.ElevationCellSize + 0.0f);
-            if (world.IsOcean(start.x, start.z) || world.IsOcean(end.x, end.z) ||
-                !TrySampleLandNavMesh(world, start, out Vector3 navStart) ||
-                !TrySampleLandNavMesh(world, end, out Vector3 navEnd))
-            {
-                return false;
-            }
-
-            return NavMesh.Raycast(navStart, navEnd, out _, NavMesh.AllAreas);
-        }
-
-        private static bool TrySampleLandNavMesh(
-            PeriodicTerrainWorld world,
-            Vector3 position,
-            out Vector3 navPosition)
-        {
-            float height = world.GetHeight(position.x, position.z);
-            if (NavMesh.SamplePosition(
-                new Vector3(position.x, height + 1f, position.z),
-                out NavMeshHit hit,
-                2f,
-                NavMesh.AllAreas))
-            {
-                navPosition = hit.position;
-                return true;
-            }
-
-            navPosition = default;
-            return false;
         }
 
         private static void ValidateNavMeshExcludesOcean(PeriodicTerrainWorld world)
         {
-            NavMeshSurface surface = world.GetComponent<NavMeshSurface>();
-            if (surface == null)
-                surface = world.gameObject.AddComponent<NavMeshSurface>();
+            NavMeshSurface surface = world.gameObject.AddComponent<NavMeshSurface>();
             surface.agentTypeID = 0;
             surface.collectObjects = CollectObjects.All;
             surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;

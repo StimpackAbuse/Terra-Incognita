@@ -130,6 +130,7 @@ GameObject:
   - component: {fileID: 327668971}
   - component: {fileID: 327668973}
   - component: {fileID: 327668972}
+  - component: {fileID: 981112244}
   m_Layer: 5
   m_Name: '[UI Canvas]'
   m_TagString: Untagged
@@ -174,6 +175,21 @@ MonoBehaviour:
   m_BlockingMask:
     serializedVersion: 2
     m_Bits: 4294967295
+--- !u!114 &981112244
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 327668970}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c43f9b9f1fb74beab7d0f0d7b8a4c261, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.UI.PeriodicTerrainMinimap
+  terrainWorld: {fileID: 1086933828}
+  mainCamera: {fileID: 923634906}
+  mapHeight: 135
 --- !u!223 &327668973
 Canvas:
   m_ObjectHideFlags: 0
@@ -460,24 +476,12 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.PeriodicTerrainWorld
   targetCamera: {fileID: 923634906}
-  worldWidth: 1024
-  seed: 1596428949
+  worldWidth: 256
+  seed: 13579
   seaLevel: 0
   heightOffset: 4
   heightAmplitude: 18
-  maximumElevationLevel: 4
-  elevationCellSize: 16
-  elevationHeightStep: 4
-  rampChance: 0.35
-  minimumRampSpacingCells: 1.4
-  rampRunCells: 1
-  minimumRampWidthCells: 2
-  maximumRampWidthCells: 4
-  elevationNoiseCycles: 4
-  elevationWarpStrength: 20
-  minimumElevationRegionWidthCells: 3
-  minimumElevationRegionDepthCells: 3
-  baseCycles: 4
+  baseCycles: 3
   octaveCount: 4
   persistence: 0.5
   chunkSize: 32

@@ -1,5 +1,6 @@
 using TerraIncognita.World;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
 namespace TerraIncognita.Core
@@ -44,7 +45,9 @@ namespace TerraIncognita.Core
                 if (keyboard.upArrowKey.isPressed) input.y += 1f;
             }
 
-            if (enableEdgeScroll && Mouse.current != null)
+            bool pointerOverUi = EventSystem.current != null &&
+                                 EventSystem.current.IsPointerOverGameObject();
+            if (enableEdgeScroll && !pointerOverUi && Mouse.current != null)
             {
                 Vector2 mousePosition = Mouse.current.position.ReadValue();
                 if (mousePosition.x >= 0f && mousePosition.x <= Screen.width &&
@@ -75,7 +78,9 @@ namespace TerraIncognita.Core
 
         private void HandleZoom()
         {
-            if (Mouse.current == null || !controlledCamera.orthographic)
+            if (Mouse.current == null || !controlledCamera.orthographic ||
+                EventSystem.current != null &&
+                EventSystem.current.IsPointerOverGameObject())
                 return;
 
             float scroll = Mouse.current.scroll.ReadValue().y;
@@ -102,6 +107,50 @@ namespace TerraIncognita.Core
                 position.x = wrappedX;
                 transform.position = position;
             }
+        }
+
+        public void MoveFocusToWorldPosition(float worldX, float worldZ)
+        {
+            if (terrainWorld == null || controlledCamera == null)
+                return;
+
+            if (TryGetFocusPosition(out Vector3 focusPosition))
+            {
+                float halfWidth = terrainWorld.WorldWidth * 0.5f;
+                float deltaX = Mathf.Repeat(
+                    worldX - focusPosition.x + halfWidth,
+                    terrainWorld.WorldWidth) - halfWidth;
+                transform.position += new Vector3(
+                    deltaX,
+                    0f,
+                    worldZ - focusPosition.z);
+            }
+            else
+            {
+                transform.position = new Vector3(
+                    worldX,
+                    transform.position.y,
+                    worldZ);
+            }
+
+            WrapCameraX();
+        }
+
+        public bool TryGetFocusPosition(out Vector3 focusPosition)
+        {
+            focusPosition = default;
+            if (controlledCamera == null || terrainWorld == null)
+                return false;
+
+            Ray ray = controlledCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f));
+            Plane worldPlane = new Plane(
+                Vector3.up,
+                new Vector3(0f, terrainWorld.SeaLevel, 0f));
+            if (!worldPlane.Raycast(ray, out float distance))
+                return false;
+
+            focusPosition = ray.GetPoint(distance);
+            return true;
         }
     }
 }

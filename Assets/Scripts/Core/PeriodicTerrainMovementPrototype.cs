@@ -64,31 +64,6 @@ namespace TerraIncognita.Core
                 navMeshSurface = terrainWorld.gameObject.AddComponent<NavMeshSurface>();
 
             navMeshSurface.agentTypeID = testAgent.agentTypeID;
-            NavMeshBuildSettings buildSettings = NavMesh.GetSettingsByID(testAgent.agentTypeID);
-            if (terrainWorld.ElevationHeightStep <= buildSettings.agentClimb)
-            {
-                Debug.LogError(
-                    "[PeriodicTerrainMovementPrototype] Elevation height step must exceed " +
-                    $"the NavMesh agent climb ({buildSettings.agentClimb:F2} m) so cliffs remain disconnected.",
-                    terrainWorld);
-                enabled = false;
-                yield break;
-            }
-
-            float rampSlope = Mathf.Atan2(
-                terrainWorld.ElevationHeightStep,
-                terrainWorld.ElevationCellSize) * Mathf.Rad2Deg;
-            if (rampSlope > buildSettings.agentSlope)
-            {
-                Debug.LogError(
-                    "[PeriodicTerrainMovementPrototype] The generated ramp slope " +
-                    $"({rampSlope:F1} degrees) exceeds the NavMesh agent slope " +
-                    $"({buildSettings.agentSlope:F1} degrees).",
-                    terrainWorld);
-                enabled = false;
-                yield break;
-            }
-
             navMeshSurface.collectObjects = CollectObjects.All;
             navMeshSurface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
             navMeshSurface.layerMask = ~(1 << 2);

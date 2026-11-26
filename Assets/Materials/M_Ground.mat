@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: M_Ground
-  m_Shader: {fileID: 4800000, guid: 6b14d2c67f564ba5a0e3c9f0a2b7d841, type: 3}
+  m_Shader: {fileID: 4800000, guid: 933532a4fcc9baf4fa0491de14d08ed7, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -104,13 +104,6 @@ Material:
     - _Metallic: 0
     - _OcclusionStrength: 1
     - _Parallax: 0.005
-    - _NoiseScale: 24
-    - _NoiseStrength: 0.22
-    - _SlopeStart: 0.24
-    - _SlopeEnd: 0.68
-    - _ContourInterval: 8
-    - _ContourStrength: 0.16
-    - _WorldWidth: 1024
     - _QueueOffset: 0
     - _ReceiveShadows: 1
     - _Smoothness: 0.1
@@ -124,13 +117,6 @@ Material:
     - _ZWrite: 1
     m_Colors:
     - _BaseColor: {r: 0.22, g: 0.35, b: 0.25, a: 1}
-    - _Level1Color: {r: 0.24, g: 0.39, b: 0.19, a: 1}
-    - _Level2Color: {r: 0.38, g: 0.43, b: 0.2, a: 1}
-    - _Level3Color: {r: 0.48, g: 0.38, b: 0.23, a: 1}
-    - _Level4Color: {r: 0.55, g: 0.52, b: 0.43, a: 1}
-    - _RockColor: {r: 0.31, g: 0.3, b: 0.27, a: 1}
-    - _SandColor: {r: 0.68, g: 0.59, b: 0.38, a: 1}
-    - _RampColor: {r: 0.72, g: 0.53, b: 0.29, a: 1}
     - _Color: {r: 0.21999997, g: 0.34999996, b: 0.24999997, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
     - _SpecColor: {r: 0.19999996, g: 0.19999996, b: 0.19999996, a: 1}
