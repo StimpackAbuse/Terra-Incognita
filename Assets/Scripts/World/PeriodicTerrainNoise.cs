@@ -24,6 +24,12 @@ namespace TerraIncognita.World
         private readonly float heightOffset;
         private readonly float heightAmplitude;
         private readonly float seaLevel;
+        private readonly float mountainStrength;
+        private readonly float canyonDepth;
+        private readonly float riverDepth;
+        private readonly PeriodicTerrainNoise mountainNoise;
+        private readonly PeriodicTerrainNoise canyonNoise;
+        private readonly PeriodicTerrainNoise riverNoise;
 
         public PeriodicTerrainNoise(
             int seed,
@@ -33,7 +39,10 @@ namespace TerraIncognita.World
             float persistence,
             float heightOffset,
             float heightAmplitude,
-            float seaLevel)
+            float seaLevel,
+            float mountainStrength = 0f,
+            float canyonDepth = 0f,
+            float riverDepth = 0f)
         {
             this.worldWidth = Mathf.Max(1f, worldWidth);
             this.baseCycles = Mathf.Max(1, baseCycles);
@@ -42,11 +51,98 @@ namespace TerraIncognita.World
             this.heightOffset = heightOffset;
             this.heightAmplitude = Mathf.Max(0f, heightAmplitude);
             this.seaLevel = seaLevel;
+            this.mountainStrength = Mathf.Max(0f, mountainStrength);
+            this.canyonDepth = Mathf.Max(0f, canyonDepth);
+            this.riverDepth = Mathf.Max(0f, riverDepth);
 
             InitializePermutation(seed);
+            if (this.mountainStrength > 0f)
+            {
+                mountainNoise = new PeriodicTerrainNoise(
+                    seed ^ 0x3C6EF372,
+                    worldWidth,
+                    Mathf.Max(1, this.baseCycles / 2),
+                    2,
+                    0.5f,
+                    0f,
+                    1f,
+                    seaLevel);
+            }
+
+            if (this.canyonDepth > 0f)
+            {
+                canyonNoise = new PeriodicTerrainNoise(
+                    seed ^ 0x1BF5A9D7,
+                    worldWidth,
+                    Mathf.Max(1, this.baseCycles / 2),
+                    2,
+                    0.5f,
+                    0f,
+                    1f,
+                    seaLevel);
+            }
+
+            if (this.riverDepth > 0f)
+            {
+                riverNoise = new PeriodicTerrainNoise(
+                    seed ^ 0x5EED1234,
+                    worldWidth,
+                    Mathf.Max(1, this.baseCycles),
+                    2,
+                    0.5f,
+                    0f,
+                    1f,
+                    seaLevel);
+            }
         }
 
         public float GetHeight(float worldX, float worldZ)
+        {
+            float height = heightOffset + SampleNormalizedNoise(worldX, worldZ) * heightAmplitude;
+
+            if (mountainNoise != null)
+            {
+                float ridge = 1f - Mathf.Abs(
+                    mountainNoise.SampleNormalizedNoise(worldX, worldZ));
+                float ridgeMask = Mathf.SmoothStep(
+                    0f,
+                    1f,
+                    Mathf.InverseLerp(0.48f, 0.88f, ridge));
+                height += ridgeMask *
+                          mountainStrength;
+            }
+
+            if (canyonNoise != null)
+            {
+                float valleyDistance = Mathf.Abs(
+                    canyonNoise.SampleNormalizedNoise(worldX, worldZ));
+                float valley = 1f - Mathf.SmoothStep(
+                    0f,
+                    1f,
+                    Mathf.InverseLerp(0.035f, 0.19f, valleyDistance));
+                height -= valley * canyonDepth;
+            }
+
+            if (riverNoise != null)
+                height -= GetRiverStrength(worldX, worldZ) * riverDepth;
+
+            return height;
+        }
+
+        public float GetRiverStrength(float worldX, float worldZ)
+        {
+            if (riverNoise == null)
+                return 0f;
+
+            float riverField = riverNoise.SampleNormalizedNoise(worldX, worldZ);
+            float riverDistance = Mathf.Abs(riverField);
+            return 1f - Mathf.SmoothStep(
+                0f,
+                1f,
+                Mathf.InverseLerp(0.025f, 0.09f, riverDistance));
+        }
+
+        private float SampleNormalizedNoise(float worldX, float worldZ)
         {
             float periodicX = Mathf.Repeat(
                 worldX + worldWidth * 0.5f,
@@ -70,7 +166,7 @@ namespace TerraIncognita.World
                 ? accumulatedNoise / totalAmplitude
                 : 0f;
 
-            return heightOffset + normalizedNoise * heightAmplitude;
+            return normalizedNoise;
         }
 
         private void InitializePermutation(int seed)

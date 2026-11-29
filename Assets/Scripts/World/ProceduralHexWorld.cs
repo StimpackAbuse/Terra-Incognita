@@ -1,0 +1,1598 @@
+using System;
+using System.Collections.Generic;
+using TerraIncognita.Core;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace TerraIncognita.World
+{
+    public enum ProceduralHexMapSize
+    {
+        Tiny,
+        Small,
+        Standard,
+        Large,
+        Huge
+    }
+
+    public enum ProceduralHexMapType
+    {
+        Continents,
+        Pangaea,
+        FourContinents,
+        Archipelago
+    }
+
+    public enum ProceduralHexTerrain
+    {
+        DeepOcean,
+        Coast,
+        Grassland,
+        Plains,
+        Desert,
+        Tundra,
+        Snow,
+        Hills,
+        Mountain,
+        Lake
+    }
+
+    public enum ProceduralHexFeature
+    {
+        None,
+        Forest,
+        Jungle,
+        Marsh,
+        Oasis
+    }
+
+    public enum ProceduralHexResource
+    {
+        None,
+        Bonus,
+        Strategic,
+        Luxury,
+        Marine
+    }
+
+    [DisallowMultipleComponent]
+    public sealed class ProceduralHexWorld : MonoBehaviour
+    {
+        private static readonly int WorldWidthProperty = Shader.PropertyToID("_WorldWidth");
+
+        [Header("Map")]
+        [SerializeField] private ProceduralHexMapSize mapSize = ProceduralHexMapSize.Standard;
+        [SerializeField] private ProceduralHexMapType mapType = ProceduralHexMapType.Continents;
+        [SerializeField] private int seed = 13579;
+        [SerializeField, Min(1)] private int playerCount = 6;
+
+        [Header("Display")]
+        [SerializeField, Min(0.25f)] private float tileRadius = 1f;
+        [SerializeField, Range(2, 10)] private int renderSubdivisions = 5;
+        [SerializeField] private bool generateOnStart = true;
+        [SerializeField] private Material terrainMaterial;
+        [SerializeField] private Material oceanMaterial;
+
+        private readonly List<Mesh> generatedMeshes = new List<Mesh>();
+        private readonly List<Material> generatedMaterials = new List<Material>();
+        private HexTile[,] tiles;
+        private Transform generatedRoot;
+        private PeriodicTerrainNoise landNoise;
+        private PeriodicTerrainNoise detailNoise;
+        private PeriodicTerrainNoise moistureNoise;
+        private PeriodicTerrainNoise ridgeNoise;
+        private int mapWidth;
+        private int mapHeight;
+        private float worldWidth;
+        private float mapDepth;
+        private int landTileCount;
+        private int desertTileCount;
+        private int lakeTileCount;
+        private int marineResourceCount;
+        private int riverCount;
+        private Vector3[] startPositions = Array.Empty<Vector3>();
+
+        public float WorldWidth => mapWidth > 0
+            ? mapWidth * Mathf.Sqrt(3f) * tileRadius
+            : CalculateWorldWidth();
+        public int MapWidth => mapWidth;
+        public int MapHeight => mapHeight;
+        public int LandTileCount => landTileCount;
+        public int DesertTileCount => desertTileCount;
+        public int LakeTileCount => lakeTileCount;
+        public int MarineResourceCount => marineResourceCount;
+        public int RiverCount => riverCount;
+        public IReadOnlyList<Vector3> StartPositions => startPositions;
+        public ProceduralHexMapSize MapSize => mapSize;
+        public ProceduralHexMapType MapType => mapType;
+        public int Seed => seed;
+
+        private void Start()
+        {
+            if (generateOnStart)
+                GenerateWorld();
+        }
+
+        [ContextMenu("Generate World")]
+        public void GenerateWorld()
+        {
+            ClearGeneratedWorld();
+            GetDimensions(out mapWidth, out mapHeight);
+            worldWidth = mapWidth * Mathf.Sqrt(3f) * tileRadius;
+            mapDepth = 1.5f * tileRadius * (mapHeight - 1) + 2f * tileRadius;
+            CreateNoiseFields();
+            tiles = new HexTile[mapWidth, mapHeight];
+            landTileCount = 0;
+            desertTileCount = 0;
+            lakeTileCount = 0;
+            marineResourceCount = 0;
+            riverCount = 0;
+
+            var random = new System.Random(seed);
+            GenerateLandAndTerrain();
+            GenerateFeatures(random);
+            GenerateRivers(random);
+            PlaceResources(random);
+            PlaceStartingLocations();
+            BuildVisuals();
+
+            Debug.Log(
+                $"[ProceduralHexWorld] Generated {mapWidth}x{mapHeight} {mapType} map " +
+                $"(seed {seed}): {landTileCount} land tiles, {desertTileCount} desert tiles, " +
+                $"{lakeTileCount} lakes, {marineResourceCount} marine resources, " +
+                $"{riverCount} rivers, " +
+                $"{startPositions.Length} starting locations.",
+                this);
+        }
+
+        public Vector3 GetTileWorldPosition(int column, int row)
+        {
+            if (tiles == null || !IsInsideMap(column, row))
+                throw new ArgumentOutOfRangeException(
+                    nameof(column),
+                    $"Tile ({column}, {row}) is outside the generated map.");
+
+            Vector3 center = GetTileCenter(column, row, 0f);
+            center.y = GetSurfaceHeight(center.x, center.z);
+            return center;
+        }
+
+        public float GetSurfaceHeight(float worldX, float worldZ)
+        {
+            if (landNoise == null)
+            {
+                GetDimensions(out mapWidth, out mapHeight);
+                worldWidth = mapWidth * Mathf.Sqrt(3f) * tileRadius;
+                mapDepth = 1.5f * tileRadius * (mapHeight - 1) + 2f * tileRadius;
+                CreateNoiseFields();
+            }
+
+            return SampleTerrain(worldX, worldZ).Height;
+        }
+
+        private void CreateNoiseFields()
+        {
+            int baseCycles = mapType == ProceduralHexMapType.Pangaea ? 1 :
+                mapType == ProceduralHexMapType.FourContinents ? 2 :
+                mapType == ProceduralHexMapType.Archipelago ? 6 : 3;
+            landNoise = CreateNoise(seed, baseCycles, 4, 0.5f);
+            detailNoise = CreateNoise(seed ^ 0x61C88647, baseCycles * 2, 3, 0.5f);
+            moistureNoise = CreateNoise(seed ^ 0x4CF5AD43, 2, 3, 0.55f);
+            ridgeNoise = CreateNoise(seed ^ 0x2A6B4C31, baseCycles * 4, 4, 0.48f);
+        }
+
+        private PeriodicTerrainNoise CreateNoise(
+            int noiseSeed,
+            int baseCycles,
+            int octaves,
+            float persistence)
+        {
+            return new PeriodicTerrainNoise(
+                noiseSeed,
+                worldWidth,
+                baseCycles,
+                octaves,
+                persistence,
+                0f,
+                1f,
+                0f);
+        }
+
+        private void GenerateLandAndTerrain()
+        {
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    Vector3 center = GetTileCenter(column, row, 0f);
+                    TerrainSample sample = SampleTerrain(center.x, center.z);
+                    bool isLand = sample.IsLand;
+
+                    ProceduralHexTerrain terrain = ClassifyTerrain(
+                        isLand,
+                        sample.Temperature,
+                        sample.Humidity,
+                        sample.Height,
+                        sample.Ridge);
+                    tiles[column, row] = new HexTile
+                    {
+                        IsLand = isLand,
+                        Elevation = sample.Height,
+                        Temperature = sample.Temperature,
+                        Humidity = sample.Humidity,
+                        Terrain = terrain
+                    };
+                    if (isLand)
+                        landTileCount++;
+                    if (terrain == ProceduralHexTerrain.Desert)
+                        desertTileCount++;
+                }
+            }
+
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    if (tile.IsLand)
+                        continue;
+
+                    tile.Terrain = HasAdjacentLand(column, row)
+                        ? ProceduralHexTerrain.Coast
+                        : ProceduralHexTerrain.DeepOcean;
+                }
+            }
+
+            MarkInlandLakes();
+        }
+
+        private void MarkInlandLakes()
+        {
+            var visited = new bool[mapWidth, mapHeight];
+            var frontier = new Queue<Vector2Int>();
+            var component = new List<Vector2Int>();
+
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    if (tiles[column, row].IsLand || visited[column, row])
+                        continue;
+
+                    component.Clear();
+                    frontier.Enqueue(new Vector2Int(column, row));
+                    visited[column, row] = true;
+                    bool touchesOceanEdge = false;
+                    while (frontier.Count > 0)
+                    {
+                        Vector2Int current = frontier.Dequeue();
+                        component.Add(current);
+                        if (current.y == 0 || current.y == mapHeight - 1)
+                            touchesOceanEdge = true;
+
+                        List<Vector2Int> neighbors = GetNeighbors(current.x, current.y);
+                        for (int i = 0; i < neighbors.Count; i++)
+                        {
+                            Vector2Int neighbor = neighbors[i];
+                            if (tiles[neighbor.x, neighbor.y].IsLand ||
+                                visited[neighbor.x, neighbor.y])
+                            {
+                                continue;
+                            }
+
+                            visited[neighbor.x, neighbor.y] = true;
+                            frontier.Enqueue(neighbor);
+                        }
+                    }
+
+                    if (!touchesOceanEdge)
+                    {
+                        for (int i = 0; i < component.Count; i++)
+                        {
+                            Vector2Int lakeTile = component[i];
+                            tiles[lakeTile.x, lakeTile.y].Terrain = ProceduralHexTerrain.Lake;
+                            lakeTileCount++;
+                        }
+                    }
+                }
+            }
+        }
+
+        private TerrainSample SampleTerrain(float worldX, float worldZ)
+        {
+            float nx = Mathf.Repeat(worldX + worldWidth * 0.5f, worldWidth) / worldWidth;
+            float ny = Mathf.Clamp01((worldZ + mapDepth * 0.5f) / mapDepth);
+            float latitude = Mathf.Abs(ny * 2f - 1f);
+            float broad = Noise01(landNoise, worldX, worldZ);
+            float detail = Noise01(detailNoise, worldX, worldZ);
+            float moisture = Noise01(moistureNoise, worldX, worldZ);
+            float ridge = Noise01(ridgeNoise, worldX, worldZ);
+            float score = GetLandScore(nx, ny, broad, detail);
+            float threshold = GetLandThreshold();
+            bool isLand = score > threshold;
+            float landBlend = Mathf.SmoothStep(
+                0f,
+                1f,
+                Mathf.InverseLerp(threshold - 0.12f, threshold + 0.12f, score));
+            float inland = Mathf.Clamp01((score - threshold) / 0.42f);
+            float elevation = 0.25f + inland * 1.35f +
+                              Mathf.Pow(Mathf.Max(0f, ridge - 0.68f), 2f) * 9f;
+            float height = Mathf.Lerp(-0.18f, elevation, landBlend);
+            float temperature = Mathf.Clamp01(
+                1f - latitude * 0.9f - Mathf.Max(0f, height) * 0.035f +
+                (broad - 0.5f) * 0.12f);
+            float humidity = Mathf.Clamp01(
+                0.08f + moisture * 0.5f + latitude * 0.08f);
+            ProceduralHexTerrain terrain = ClassifyTerrain(
+                isLand,
+                temperature,
+                humidity,
+                height,
+                ridge);
+            Color oceanColor = GetTerrainColor(ProceduralHexTerrain.DeepOcean);
+            Color landColor = GetTerrainColor(terrain);
+            Color coastColor = GetTerrainColor(ProceduralHexTerrain.Coast);
+            Color biomeColor = Color.Lerp(oceanColor, landColor, landBlend);
+            float coastBlend = 1f - Mathf.Clamp01(Mathf.Abs(landBlend - 0.5f) * 2f);
+            biomeColor = Color.Lerp(biomeColor, coastColor, coastBlend * 0.85f);
+            float beachBlend = 1f - Mathf.SmoothStep(
+                threshold + 0.01f,
+                threshold + 0.17f,
+                score);
+
+            return new TerrainSample(
+                height,
+                temperature,
+                humidity,
+                latitude,
+                ridge,
+                isLand,
+                beachBlend,
+                biomeColor);
+        }
+
+        private float GetLandScore(float nx, float ny, float broad, float detail)
+        {
+            float variation = (broad - 0.5f) * 0.75f + (detail - 0.5f) * 0.2f;
+            switch (mapType)
+            {
+                case ProceduralHexMapType.Pangaea:
+                {
+                    float xBand = 0.5f + 0.5f * Mathf.Cos(nx * Mathf.PI * 2f);
+                    float yBand = 1f - Mathf.Abs(ny - 0.5f) * 2f;
+                    return xBand * (0.42f + 0.72f * yBand) + variation * 0.18f;
+                }
+                case ProceduralHexMapType.FourContinents:
+                {
+                    float bestDistance = float.MaxValue;
+                    for (int row = 0; row < 2; row++)
+                    {
+                        for (int column = 0; column < 2; column++)
+                        {
+                            float centerX = column == 0 ? 0.26f : 0.74f;
+                            float rawDistanceX = Mathf.Abs(nx - centerX);
+                            float wrappedDistanceX = Mathf.Min(rawDistanceX, 1f - rawDistanceX);
+                            float dx = wrappedDistanceX * 1.05f;
+                            float dy = (ny - (row == 0 ? 0.28f : 0.72f)) * 1.15f;
+                            bestDistance = Mathf.Min(
+                                bestDistance,
+                                Mathf.Sqrt(dx * dx + dy * dy));
+                        }
+                    }
+
+                    return 0.27f - bestDistance + variation * 0.18f;
+                }
+                default:
+                    return 0.72f * broad + 0.28f * detail;
+            }
+        }
+
+        private float GetLandThreshold()
+        {
+            if (mapType == ProceduralHexMapType.FourContinents)
+                return 0.035f;
+            return mapType == ProceduralHexMapType.Archipelago ? 0.54f : 0.5f;
+        }
+
+        private static float Noise01(PeriodicTerrainNoise noise, float worldX, float worldZ)
+        {
+            return noise.GetHeight(worldX, worldZ) * 0.5f + 0.5f;
+        }
+
+        private static ProceduralHexTerrain ClassifyTerrain(
+            bool isLand,
+            float temperature,
+            float humidity,
+            float elevation,
+            float ridge)
+        {
+            if (!isLand)
+                return ProceduralHexTerrain.DeepOcean;
+            if (ridge > 0.83f && elevation > 0.55f)
+                return ProceduralHexTerrain.Mountain;
+            if (ridge > 0.66f && elevation > 0.38f)
+                return ProceduralHexTerrain.Hills;
+            if (temperature < 0.16f)
+                return ProceduralHexTerrain.Snow;
+            if (temperature < 0.32f)
+                return ProceduralHexTerrain.Tundra;
+            if (temperature > 0.56f && humidity < 0.3f)
+                return ProceduralHexTerrain.Desert;
+            if (humidity < 0.45f)
+                return ProceduralHexTerrain.Plains;
+            return ProceduralHexTerrain.Grassland;
+        }
+
+        private void GenerateFeatures(System.Random random)
+        {
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    if (!tile.IsLand ||
+                        tile.Terrain == ProceduralHexTerrain.Mountain ||
+                        tile.Terrain == ProceduralHexTerrain.Snow)
+                    {
+                        continue;
+                    }
+
+                    double roll = random.NextDouble();
+                    if (tile.Temperature > 0.62f && tile.Humidity > 0.62f && roll < 0.54)
+                        tile.Feature = ProceduralHexFeature.Jungle;
+                    else if (tile.Humidity > 0.52f && roll < 0.38)
+                        tile.Feature = ProceduralHexFeature.Forest;
+                    else if (tile.Humidity > 0.76f && roll < 0.48)
+                        tile.Feature = ProceduralHexFeature.Marsh;
+                    else if (tile.Temperature > 0.62f && tile.Humidity < 0.2f && roll < 0.035)
+                        tile.Feature = ProceduralHexFeature.Oasis;
+                }
+            }
+        }
+
+        private void GenerateRivers(System.Random random)
+        {
+            int[,] distanceToWater = CalculateDistanceToWater();
+            if (distanceToWater[0, 0] == int.MaxValue)
+                return;
+
+            float minimumSourceElevation = mapType == ProceduralHexMapType.Archipelago
+                ? 0.3f
+                : 0.55f;
+            var sources = new List<Vector2Int>();
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    if (tile.IsLand && tile.Elevation > minimumSourceElevation &&
+                        tile.Terrain != ProceduralHexTerrain.Mountain)
+                    {
+                        sources.Add(new Vector2Int(column, row));
+                    }
+                }
+            }
+
+            Shuffle(sources, random);
+            int targetRiverCount = Mathf.Max(2, landTileCount / 150);
+            for (int sourceIndex = 0;
+                 sourceIndex < sources.Count && riverCount < targetRiverCount;
+                 sourceIndex++)
+            {
+                Vector2Int current = sources[sourceIndex];
+                if (tiles[current.x, current.y].HasRiver)
+                    continue;
+
+                List<Vector2Int> path = FindRiverPathToWater(current, distanceToWater);
+                if (path.Count < 2)
+                    continue;
+
+                bool madeRiver = false;
+                for (int pathIndex = 0; pathIndex < path.Count; pathIndex++)
+                {
+                    Vector2Int position = path[pathIndex];
+                    HexTile currentTile = tiles[position.x, position.y];
+                    if (currentTile.HasRiver)
+                        break;
+
+                    currentTile.HasRiver = true;
+                    currentTile.HasFreshWater = true;
+                    if (pathIndex + 1 < path.Count)
+                    {
+                        currentTile.HasRiverNext = true;
+                        currentTile.RiverNext = path[pathIndex + 1];
+                    }
+                    madeRiver = true;
+                }
+
+                if (madeRiver)
+                    riverCount++;
+            }
+        }
+
+        private int[,] CalculateDistanceToWater()
+        {
+            var distances = new int[mapWidth, mapHeight];
+            var frontier = new Queue<Vector2Int>();
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    if (tiles[column, row].IsLand)
+                    {
+                        distances[column, row] = int.MaxValue;
+                        continue;
+                    }
+
+                    distances[column, row] = 0;
+                    frontier.Enqueue(new Vector2Int(column, row));
+                }
+            }
+
+            while (frontier.Count > 0)
+            {
+                Vector2Int current = frontier.Dequeue();
+                int nextDistance = distances[current.x, current.y] + 1;
+                List<Vector2Int> neighbors = GetNeighbors(current.x, current.y);
+                for (int i = 0; i < neighbors.Count; i++)
+                {
+                    Vector2Int neighbor = neighbors[i];
+                    if (distances[neighbor.x, neighbor.y] != int.MaxValue)
+                        continue;
+
+                    distances[neighbor.x, neighbor.y] = nextDistance;
+                    frontier.Enqueue(neighbor);
+                }
+            }
+
+            return distances;
+        }
+
+        private List<Vector2Int> FindRiverPathToWater(
+            Vector2Int source,
+            int[,] distanceToWater)
+        {
+            var costs = new float[mapWidth, mapHeight];
+            var previous = new Vector2Int[mapWidth, mapHeight];
+            var hasPrevious = new bool[mapWidth, mapHeight];
+            var closed = new bool[mapWidth, mapHeight];
+            var inFrontier = new bool[mapWidth, mapHeight];
+            var frontier = new List<Vector2Int>();
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                    costs[column, row] = float.PositiveInfinity;
+            }
+
+            costs[source.x, source.y] = 0f;
+            frontier.Add(source);
+            inFrontier[source.x, source.y] = true;
+            Vector2Int destination = source;
+            bool foundWater = false;
+
+            while (frontier.Count > 0)
+            {
+                int bestIndex = 0;
+                Vector2Int bestPosition = frontier[0];
+                float bestScore = costs[bestPosition.x, bestPosition.y] +
+                                  distanceToWater[bestPosition.x, bestPosition.y];
+                for (int i = 1; i < frontier.Count; i++)
+                {
+                    Vector2Int position = frontier[i];
+                    float score = costs[position.x, position.y] +
+                                  distanceToWater[position.x, position.y];
+                    if (score < bestScore)
+                    {
+                        bestIndex = i;
+                        bestPosition = position;
+                        bestScore = score;
+                    }
+                }
+
+                frontier.RemoveAt(bestIndex);
+                inFrontier[bestPosition.x, bestPosition.y] = false;
+                if (closed[bestPosition.x, bestPosition.y])
+                    continue;
+                if (!tiles[bestPosition.x, bestPosition.y].IsLand)
+                {
+                    destination = bestPosition;
+                    foundWater = true;
+                    break;
+                }
+
+                closed[bestPosition.x, bestPosition.y] = true;
+                HexTile currentTile = tiles[bestPosition.x, bestPosition.y];
+                List<Vector2Int> neighbors = GetNeighbors(bestPosition.x, bestPosition.y);
+                for (int i = 0; i < neighbors.Count; i++)
+                {
+                    Vector2Int neighbor = neighbors[i];
+                    if (closed[neighbor.x, neighbor.y])
+                        continue;
+
+                    HexTile candidate = tiles[neighbor.x, neighbor.y];
+                    float uphill = candidate.IsLand
+                        ? Mathf.Max(0f, candidate.Elevation - currentTile.Elevation)
+                        : 0f;
+                    float nextCost = costs[bestPosition.x, bestPosition.y] +
+                                     1f + uphill * 16f;
+                    if (nextCost >= costs[neighbor.x, neighbor.y])
+                        continue;
+
+                    costs[neighbor.x, neighbor.y] = nextCost;
+                    previous[neighbor.x, neighbor.y] = bestPosition;
+                    hasPrevious[neighbor.x, neighbor.y] = true;
+                    if (!inFrontier[neighbor.x, neighbor.y])
+                    {
+                        frontier.Add(neighbor);
+                        inFrontier[neighbor.x, neighbor.y] = true;
+                    }
+                }
+            }
+
+            if (!foundWater)
+                return new List<Vector2Int>();
+
+            var path = new List<Vector2Int>();
+            Vector2Int pathPosition = destination;
+            path.Add(pathPosition);
+            while (pathPosition != source)
+            {
+                if (!hasPrevious[pathPosition.x, pathPosition.y])
+                    return new List<Vector2Int>();
+
+                pathPosition = previous[pathPosition.x, pathPosition.y];
+                path.Add(pathPosition);
+            }
+
+            path.Reverse();
+            return path;
+        }
+
+        private void PlaceResources(System.Random random)
+        {
+            var locations = new List<Vector2Int>(mapWidth * mapHeight);
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                    locations.Add(new Vector2Int(column, row));
+            }
+
+            Shuffle(locations, random);
+            for (int i = 0; i < locations.Count; i++)
+            {
+                Vector2Int location = locations[i];
+                HexTile tile = tiles[location.x, location.y];
+                if (!tile.IsLand)
+                {
+                    double marineRoll = random.NextDouble();
+                    double marineChance = tile.Terrain == ProceduralHexTerrain.Coast ||
+                                          tile.Terrain == ProceduralHexTerrain.Lake
+                        ? 0.08
+                        : 0.025;
+                    if (marineRoll < marineChance)
+                    {
+                        tile.Resource = ProceduralHexResource.Marine;
+                        marineResourceCount++;
+                    }
+
+                    continue;
+                }
+
+                if (tile.Terrain == ProceduralHexTerrain.Mountain)
+                    continue;
+
+                double roll = random.NextDouble();
+                if (roll < 0.026)
+                    tile.Resource = ProceduralHexResource.Bonus;
+                else if (roll < 0.043)
+                    tile.Resource = ProceduralHexResource.Strategic;
+                else if (roll < 0.06)
+                    tile.Resource = ProceduralHexResource.Luxury;
+            }
+        }
+
+        private void PlaceStartingLocations()
+        {
+            var candidates = new List<StartCandidate>();
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    if (!tile.IsLand || tile.Terrain == ProceduralHexTerrain.Mountain ||
+                        tile.Terrain == ProceduralHexTerrain.Snow)
+                    {
+                        continue;
+                    }
+
+                    float score = tile.Terrain == ProceduralHexTerrain.Grassland ? 2.5f :
+                        tile.Terrain == ProceduralHexTerrain.Plains ? 1.8f :
+                        tile.Terrain == ProceduralHexTerrain.Desert ? 0.55f : 0.8f;
+                    if (tile.HasFreshWater)
+                        score += 1.8f;
+                    if (tile.Resource == ProceduralHexResource.Bonus)
+                        score += 0.8f;
+                    if (HasAdjacentCoast(column, row))
+                        score += 0.5f;
+
+                    List<Vector2Int> neighbors = GetNeighbors(column, row);
+                    for (int i = 0; i < neighbors.Count; i++)
+                    {
+                        HexTile neighbor = tiles[neighbors[i].x, neighbors[i].y];
+                        if (neighbor.IsLand && neighbor.Terrain != ProceduralHexTerrain.Mountain)
+                            score += 0.18f;
+                        if (neighbor.Resource != ProceduralHexResource.None)
+                            score += 0.12f;
+                    }
+
+                    candidates.Add(new StartCandidate(
+                        new Vector2Int(column, row),
+                        score));
+                }
+            }
+
+            candidates.Sort((first, second) => second.Score.CompareTo(first.Score));
+            int count = Mathf.Min(Mathf.Max(1, playerCount), candidates.Count);
+            var selected = new List<StartCandidate>(count);
+            float minimumSpacing = Mathf.Max(
+                4f,
+                Mathf.Sqrt(mapWidth * mapHeight / (float)Mathf.Max(1, count)) * 0.42f);
+
+            while (selected.Count < count)
+            {
+                int bestIndex = -1;
+                float bestScore = float.NegativeInfinity;
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    StartCandidate candidate = candidates[i];
+                    if (candidate.Selected)
+                        continue;
+
+                    float nearestDistance = float.MaxValue;
+                    for (int j = 0; j < selected.Count; j++)
+                    {
+                        nearestDistance = Mathf.Min(nearestDistance, GetWrappedCellDistance(
+                            candidate.Position,
+                            selected[j].Position));
+                    }
+
+                    float spacingScore = selected.Count == 0
+                        ? 0f
+                        : Mathf.Min(nearestDistance, minimumSpacing) * 0.5f -
+                          Mathf.Max(0f, minimumSpacing - nearestDistance) * 1.2f;
+                    float totalScore = candidate.Score + spacingScore;
+                    if (totalScore > bestScore)
+                    {
+                        bestScore = totalScore;
+                        bestIndex = i;
+                    }
+                }
+
+                if (bestIndex < 0)
+                    break;
+
+                StartCandidate chosen = candidates[bestIndex];
+                chosen.Selected = true;
+                selected.Add(chosen);
+                tiles[chosen.Position.x, chosen.Position.y].IsStartingLocation = true;
+            }
+
+            startPositions = new Vector3[selected.Count];
+            for (int i = 0; i < selected.Count; i++)
+            {
+                Vector2Int location = selected[i].Position;
+                startPositions[i] = GetTileCenter(
+                    location.x,
+                    location.y,
+                    Mathf.Max(0.06f, tiles[location.x, location.y].Elevation));
+            }
+        }
+
+        private void BuildVisuals()
+        {
+            if (terrainMaterial == null || oceanMaterial == null)
+            {
+                throw new InvalidOperationException(
+                    "[ProceduralHexWorld] Assign the terrain and ocean materials in the Inspector.");
+            }
+
+            generatedRoot = new GameObject("Generated Wrapped World").transform;
+            generatedRoot.SetParent(transform, false);
+
+            var layers = new List<MeshLayer>();
+            Mesh terrainMesh = BuildSmoothTerrainMesh();
+            generatedMeshes.Add(terrainMesh);
+            layers.Add(new MeshLayer("Smooth Terrain", terrainMesh, terrainMaterial, true, false));
+
+            Mesh oceanMesh = BuildOceanMesh();
+            generatedMeshes.Add(oceanMesh);
+            layers.Add(new MeshLayer("Ocean", oceanMesh, oceanMaterial, false, true));
+
+            var featureBuilders = new Dictionary<ProceduralHexFeature, HexMeshBuilder>();
+            var resourceBuilders = new Dictionary<ProceduralHexResource, HexMeshBuilder>();
+            var riverBuilder = new HexMeshBuilder();
+            var startBuilder = new HexMeshBuilder();
+
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    Vector3 center = GetTileCenter(column, row, 0f);
+                    float top = Mathf.Max(0.06f, GetSurfaceHeight(center.x, center.z));
+                    if (tile.Feature != ProceduralHexFeature.None)
+                    {
+                        HexMeshBuilder featureBuilder = GetBuilder(
+                            featureBuilders,
+                            tile.Feature);
+                        AddFeatureGeometry(featureBuilder, tile.Feature, center, top);
+                    }
+
+                    if (tile.Resource != ProceduralHexResource.None)
+                    {
+                        GetBuilder(resourceBuilders, tile.Resource).AddOctahedron(
+                            center + Vector3.up * (top + 0.12f),
+                            tileRadius * 0.18f,
+                            0.32f);
+                    }
+
+                    if (tile.HasRiver)
+                        AddRiverGeometry(riverBuilder, column, row, center, top);
+
+                    if (tile.IsStartingLocation)
+                    {
+                        startBuilder.AddCone(
+                            center + Vector3.up * (top + 0.08f),
+                            tileRadius * 0.18f,
+                            0.9f,
+                            5);
+                    }
+                }
+            }
+
+            foreach (KeyValuePair<ProceduralHexFeature, HexMeshBuilder> entry in featureBuilders)
+                AddMeshLayer(layers, $"Features - {entry.Key}", entry.Value, GetFeatureColor(entry.Key));
+
+            foreach (KeyValuePair<ProceduralHexResource, HexMeshBuilder> entry in resourceBuilders)
+                AddMeshLayer(layers, $"Resources - {entry.Key}", entry.Value, GetResourceColor(entry.Key));
+
+            AddMeshLayer(layers, "Rivers", riverBuilder, new Color(0.12f, 0.58f, 0.86f));
+            AddMeshLayer(layers, "Starting Locations", startBuilder, new Color(1f, 0.72f, 0.16f));
+
+            int copyRadius = GetWorldCopyRadius();
+            for (int copyIndex = -copyRadius; copyIndex <= copyRadius; copyIndex++)
+            {
+                var worldCopy = new GameObject(
+                    $"World Copy {copyIndex + copyRadius + 1}").transform;
+                worldCopy.SetParent(generatedRoot, false);
+                worldCopy.localPosition = Vector3.right * (copyIndex * worldWidth);
+
+                for (int layerIndex = 0; layerIndex < layers.Count; layerIndex++)
+                {
+                    MeshLayer layer = layers[layerIndex];
+                    var layerObject = new GameObject(layer.Name);
+                    layerObject.transform.SetParent(worldCopy, false);
+                    layerObject.AddComponent<MeshFilter>().sharedMesh = layer.Mesh;
+                    MeshRenderer renderer = layerObject.AddComponent<MeshRenderer>();
+                    renderer.sharedMaterial = layer.Material;
+                    renderer.shadowCastingMode = layer.IsOcean
+                        ? ShadowCastingMode.Off
+                        : ShadowCastingMode.On;
+                    renderer.receiveShadows = !layer.IsOcean;
+
+                    if (layer.UsesPeriodicTerrainShader)
+                    {
+                        var properties = new MaterialPropertyBlock();
+                        properties.SetFloat(WorldWidthProperty, worldWidth);
+                        renderer.SetPropertyBlock(properties);
+                    }
+                }
+            }
+        }
+
+        private int GetWorldCopyRadius()
+        {
+            Camera mapCamera = Camera.main;
+            if (mapCamera == null || !mapCamera.orthographic)
+                return 1;
+
+            ProceduralHexCameraController cameraController =
+                mapCamera.GetComponent<ProceduralHexCameraController>();
+            float maximumZoom = cameraController != null
+                ? cameraController.MaximumZoom
+                : mapCamera.orthographicSize;
+            float halfViewWidth = maximumZoom * mapCamera.aspect;
+            return Mathf.Max(1, Mathf.CeilToInt(halfViewWidth / worldWidth) + 1);
+        }
+
+        private Mesh BuildSmoothTerrainMesh()
+        {
+            int segmentsX = mapWidth * renderSubdivisions;
+            int segmentsZ = mapHeight * renderSubdivisions;
+            int columns = segmentsX + 1;
+            int rows = segmentsZ + 1;
+            float stepX = worldWidth / segmentsX;
+            float stepZ = mapDepth / segmentsZ;
+            float startX = -worldWidth * 0.5f;
+            float startZ = -mapDepth * 0.5f;
+            int vertexCount = columns * rows;
+            var vertices = new Vector3[vertexCount];
+            var normals = new Vector3[vertexCount];
+            var colors = new Color[vertexCount];
+            var heights = new float[vertexCount];
+            var climateData = new List<Vector4>(vertexCount);
+            var biomeColors = new List<Vector4>(vertexCount);
+            var uvs = new List<Vector2>(vertexCount);
+
+            for (int row = 0; row < rows; row++)
+            {
+                float worldZ = startZ + row * stepZ;
+                for (int column = 0; column < columns; column++)
+                {
+                    float worldX = startX + column * stepX;
+                    int index = row * columns + column;
+                    TerrainSample sample = SampleTerrain(worldX, worldZ);
+                    heights[index] = sample.Height;
+                    vertices[index] = new Vector3(worldX, sample.Height, worldZ);
+                    colors[index] = new Color(0f, 0f, sample.BeachBlend, 1f);
+                    climateData.Add(new Vector4(
+                        sample.Latitude,
+                        sample.Temperature,
+                        sample.Humidity,
+                        sample.Humidity));
+                    biomeColors.Add(new Vector4(
+                        sample.BiomeColor.r,
+                        sample.BiomeColor.g,
+                        sample.BiomeColor.b,
+                        1f));
+                    uvs.Add(new Vector2(
+                        column / (float)segmentsX,
+                        row / (float)segmentsZ));
+                }
+            }
+
+            for (int row = 0; row < rows; row++)
+            {
+                int rowOffset = row * columns;
+                int lowerRow = Mathf.Max(0, row - 1);
+                int upperRow = Mathf.Min(segmentsZ, row + 1);
+                for (int column = 0; column < columns; column++)
+                {
+                    int leftColumn = column == 0 ? segmentsX - 1 : column - 1;
+                    int rightColumn = column == segmentsX ? 1 : column + 1;
+                    float leftHeight = heights[rowOffset + leftColumn];
+                    float rightHeight = heights[rowOffset + rightColumn];
+                    float lowerHeight = heights[lowerRow * columns + column];
+                    float upperHeight = heights[upperRow * columns + column];
+                    normals[rowOffset + column] = new Vector3(
+                        (leftHeight - rightHeight) / (stepX * 2f),
+                        1f,
+                        (lowerHeight - upperHeight) / (stepZ * 2f)).normalized;
+                }
+            }
+
+            var triangles = new int[segmentsX * segmentsZ * 6];
+            int triangleIndex = 0;
+            for (int row = 0; row < segmentsZ; row++)
+            {
+                for (int column = 0; column < segmentsX; column++)
+                {
+                    int bottomLeft = row * columns + column;
+                    int bottomRight = bottomLeft + 1;
+                    int topLeft = bottomLeft + columns;
+                    int topRight = topLeft + 1;
+                    triangles[triangleIndex++] = bottomLeft;
+                    triangles[triangleIndex++] = topLeft;
+                    triangles[triangleIndex++] = bottomRight;
+                    triangles[triangleIndex++] = bottomRight;
+                    triangles[triangleIndex++] = topLeft;
+                    triangles[triangleIndex++] = topRight;
+                }
+            }
+
+            var mesh = new Mesh
+            {
+                name = "Smooth Wrapped Terrain",
+                indexFormat = vertexCount > 65535
+                    ? IndexFormat.UInt32
+                    : IndexFormat.UInt16
+            };
+            mesh.MarkDynamic();
+            mesh.vertices = vertices;
+            mesh.normals = normals;
+            mesh.colors = colors;
+            mesh.SetUVs(0, uvs);
+            mesh.SetUVs(1, climateData);
+            mesh.SetUVs(2, biomeColors);
+            mesh.SetTriangles(triangles, 0, false);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private Mesh BuildOceanMesh()
+        {
+            float startX = -worldWidth * 0.5f;
+            float startZ = -mapDepth * 0.5f;
+            var mesh = new Mesh
+            {
+                name = "Wrapped Ocean Surface",
+                vertices = new[]
+                {
+                    new Vector3(startX, 0f, startZ),
+                    new Vector3(startX, 0f, startZ + mapDepth),
+                    new Vector3(startX + worldWidth, 0f, startZ),
+                    new Vector3(startX + worldWidth, 0f, startZ + mapDepth)
+                },
+                triangles = new[] { 0, 1, 2, 2, 1, 3 }
+            };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private void AddMeshLayer(
+            List<MeshLayer> layers,
+            string layerName,
+            HexMeshBuilder builder,
+            Color color)
+        {
+            Mesh mesh = builder.Build(layerName);
+            if (mesh == null)
+                return;
+
+            generatedMeshes.Add(mesh);
+            layers.Add(new MeshLayer(
+                layerName,
+                mesh,
+                CreateMaterial(layerName, color),
+                false,
+                false));
+        }
+
+        private void AddFeatureGeometry(
+            HexMeshBuilder builder,
+            ProceduralHexFeature feature,
+            Vector3 center,
+            float top)
+        {
+            switch (feature)
+            {
+                case ProceduralHexFeature.Forest:
+                    builder.AddCone(
+                        center + Vector3.up * (top + 0.08f),
+                        tileRadius * 0.26f,
+                        0.82f,
+                        5);
+                    builder.AddCone(
+                        center + new Vector3(tileRadius * 0.22f, top + 0.08f, 0f),
+                        tileRadius * 0.2f,
+                        0.64f,
+                        5);
+                    break;
+                case ProceduralHexFeature.Jungle:
+                    builder.AddCone(
+                        center + Vector3.up * (top + 0.08f),
+                        tileRadius * 0.32f,
+                        0.9f,
+                        5);
+                    builder.AddCone(
+                        center + new Vector3(-tileRadius * 0.24f, top + 0.08f, 0f),
+                        tileRadius * 0.2f,
+                        0.65f,
+                        5);
+                    break;
+                case ProceduralHexFeature.Marsh:
+                    builder.AddCone(
+                        center + Vector3.up * (top + 0.06f),
+                        tileRadius * 0.2f,
+                        0.28f,
+                        5);
+                    break;
+                case ProceduralHexFeature.Oasis:
+                    builder.AddHexPrism(
+                        center,
+                        tileRadius * 0.28f,
+                        top + 0.03f,
+                        top + 0.07f);
+                    builder.AddCone(
+                        center + new Vector3(tileRadius * 0.18f, top + 0.07f, 0f),
+                        tileRadius * 0.12f,
+                        0.42f,
+                        5);
+                    break;
+            }
+        }
+
+        private void AddRiverGeometry(
+            HexMeshBuilder builder,
+            int column,
+            int row,
+            Vector3 center,
+            float top)
+        {
+            HexTile tile = tiles[column, row];
+            if (!tile.HasRiverNext)
+                return;
+
+            Vector2Int next = tile.RiverNext;
+            Vector3 end = GetTileCenter(next.x, next.y, 0f);
+            end.y = tiles[next.x, next.y].IsLand
+                ? GetSurfaceHeight(end.x, end.z)
+                : 0f;
+            float deltaX = end.x - center.x;
+            if (deltaX > worldWidth * 0.5f)
+                end.x -= worldWidth;
+            else if (deltaX < -worldWidth * 0.5f)
+                end.x += worldWidth;
+            builder.AddRibbon(
+                center + Vector3.up * (top + 0.035f),
+                end + Vector3.up * 0.035f,
+                tileRadius * 0.075f);
+        }
+
+        private void CreateMeshObject(string objectName, HexMeshBuilder builder, Color color)
+        {
+            Mesh mesh = builder.Build(objectName);
+            if (mesh == null)
+                return;
+
+            generatedMeshes.Add(mesh);
+            var meshObject = new GameObject(objectName);
+            meshObject.transform.SetParent(generatedRoot, false);
+            meshObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+            meshObject.AddComponent<MeshRenderer>().sharedMaterial =
+                CreateMaterial(objectName, color);
+        }
+
+        private Material CreateMaterial(string materialName, Color color)
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null)
+                shader = Shader.Find("Standard");
+            if (shader == null)
+                throw new InvalidOperationException("No supported lit shader is available.");
+
+            var material = new Material(shader)
+            {
+                name = $"Generated {materialName}",
+                hideFlags = HideFlags.DontSave
+            };
+            if (material.HasProperty("_BaseColor"))
+                material.SetColor("_BaseColor", color);
+            if (material.HasProperty("_Color"))
+                material.SetColor("_Color", color);
+            if (material.HasProperty("_Smoothness"))
+                material.SetFloat("_Smoothness", 0.12f);
+            generatedMaterials.Add(material);
+            return material;
+        }
+
+        private void ClearGeneratedWorld()
+        {
+            if (generatedRoot != null)
+            {
+                if (Application.isPlaying)
+                    Destroy(generatedRoot.gameObject);
+                else
+                    DestroyImmediate(generatedRoot.gameObject);
+            }
+
+            for (int i = 0; i < generatedMeshes.Count; i++)
+                DestroyOwnedObject(generatedMeshes[i]);
+            for (int i = 0; i < generatedMaterials.Count; i++)
+                DestroyOwnedObject(generatedMaterials[i]);
+
+            generatedMeshes.Clear();
+            generatedMaterials.Clear();
+            generatedRoot = null;
+        }
+
+        private static void DestroyOwnedObject(UnityEngine.Object target)
+        {
+            if (target == null)
+                return;
+            if (Application.isPlaying)
+                Destroy(target);
+            else
+                DestroyImmediate(target);
+        }
+
+        private bool HasAdjacentLand(int column, int row)
+        {
+            List<Vector2Int> neighbors = GetNeighbors(column, row);
+            for (int i = 0; i < neighbors.Count; i++)
+            {
+                if (tiles[neighbors[i].x, neighbors[i].y].IsLand)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private bool HasAdjacentCoast(int column, int row)
+        {
+            List<Vector2Int> neighbors = GetNeighbors(column, row);
+            for (int i = 0; i < neighbors.Count; i++)
+            {
+                if (!tiles[neighbors[i].x, neighbors[i].y].IsLand)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private List<Vector2Int> GetNeighbors(int column, int row)
+        {
+            int[,] offsets = row % 2 == 0
+                ? new[,]
+                {
+                    { -1, 0 }, { 1, 0 }, { -1, -1 },
+                    { 0, -1 }, { -1, 1 }, { 0, 1 }
+                }
+                : new[,]
+                {
+                    { -1, 0 }, { 1, 0 }, { 0, -1 },
+                    { 1, -1 }, { 0, 1 }, { 1, 1 }
+                };
+            var neighbors = new List<Vector2Int>(6);
+            for (int i = 0; i < 6; i++)
+            {
+                int x = (column + offsets[i, 0]) % mapWidth;
+                if (x < 0)
+                    x += mapWidth;
+                int y = row + offsets[i, 1];
+                if (y < 0 || y >= mapHeight)
+                    continue;
+
+                var neighbor = new Vector2Int(x, y);
+                if (!neighbors.Contains(neighbor))
+                    neighbors.Add(neighbor);
+            }
+
+            return neighbors;
+        }
+
+        private float GetWrappedCellDistance(Vector2Int first, Vector2Int second)
+        {
+            int deltaX = Mathf.Abs(first.x - second.x);
+            deltaX = Mathf.Min(deltaX, mapWidth - deltaX);
+            int deltaY = Mathf.Abs(first.y - second.y);
+            return Mathf.Sqrt(deltaX * deltaX + deltaY * deltaY);
+        }
+
+        private bool IsInsideMap(int column, int row)
+        {
+            return column >= 0 && column < mapWidth &&
+                   row >= 0 && row < mapHeight;
+        }
+
+        private Vector3 GetTileCenter(int column, int row, float elevation)
+        {
+            float x = Mathf.Sqrt(3f) * tileRadius *
+                      (column + (row % 2 == 0 ? 0f : 0.5f));
+            float z = 1.5f * tileRadius * row;
+            float mapCenterX = worldWidth * 0.5f;
+            float mapCenterZ = 1.5f * tileRadius * (mapHeight - 1) * 0.5f;
+            return new Vector3(x - mapCenterX, elevation, z - mapCenterZ);
+        }
+
+        private float CalculateWorldWidth()
+        {
+            GetDimensions(out int width, out _);
+            return width * Mathf.Sqrt(3f) * tileRadius;
+        }
+
+        private void GetDimensions(out int width, out int height)
+        {
+            switch (mapSize)
+            {
+                case ProceduralHexMapSize.Tiny:
+                    width = 30;
+                    height = 20;
+                    break;
+                case ProceduralHexMapSize.Small:
+                    width = 42;
+                    height = 28;
+                    break;
+                case ProceduralHexMapSize.Large:
+                    width = 70;
+                    height = 46;
+                    break;
+                case ProceduralHexMapSize.Huge:
+                    width = 84;
+                    height = 54;
+                    break;
+                default:
+                    width = 56;
+                    height = 36;
+                    break;
+            }
+        }
+
+        private static HexMeshBuilder GetBuilder<T>(
+            Dictionary<T, HexMeshBuilder> builders,
+            T key)
+        {
+            if (!builders.TryGetValue(key, out HexMeshBuilder builder))
+            {
+                builder = new HexMeshBuilder();
+                builders.Add(key, builder);
+            }
+
+            return builder;
+        }
+
+        private static void Shuffle<T>(IList<T> items, System.Random random)
+        {
+            for (int i = items.Count - 1; i > 0; i--)
+            {
+                int swapIndex = random.Next(i + 1);
+                T item = items[i];
+                items[i] = items[swapIndex];
+                items[swapIndex] = item;
+            }
+        }
+
+        private static Color GetTerrainColor(ProceduralHexTerrain terrain)
+        {
+            switch (terrain)
+            {
+                case ProceduralHexTerrain.DeepOcean: return new Color(0.035f, 0.19f, 0.34f);
+                case ProceduralHexTerrain.Coast: return new Color(0.08f, 0.42f, 0.58f);
+                case ProceduralHexTerrain.Grassland: return new Color(0.43f, 0.65f, 0.31f);
+                case ProceduralHexTerrain.Plains: return new Color(0.72f, 0.65f, 0.36f);
+                case ProceduralHexTerrain.Desert: return new Color(0.82f, 0.66f, 0.38f);
+                case ProceduralHexTerrain.Tundra: return new Color(0.48f, 0.58f, 0.52f);
+                case ProceduralHexTerrain.Snow: return new Color(0.86f, 0.9f, 0.91f);
+                case ProceduralHexTerrain.Hills: return new Color(0.39f, 0.48f, 0.29f);
+                case ProceduralHexTerrain.Mountain: return new Color(0.38f, 0.39f, 0.4f);
+                case ProceduralHexTerrain.Lake: return new Color(0.1f, 0.46f, 0.62f);
+                default: return Color.magenta;
+            }
+        }
+
+        private static Color GetFeatureColor(ProceduralHexFeature feature)
+        {
+            switch (feature)
+            {
+                case ProceduralHexFeature.Forest: return new Color(0.12f, 0.37f, 0.18f);
+                case ProceduralHexFeature.Jungle: return new Color(0.08f, 0.29f, 0.13f);
+                case ProceduralHexFeature.Marsh: return new Color(0.37f, 0.49f, 0.25f);
+                case ProceduralHexFeature.Oasis: return new Color(0.16f, 0.66f, 0.49f);
+                default: return Color.white;
+            }
+        }
+
+        private static Color GetResourceColor(ProceduralHexResource resource)
+        {
+            switch (resource)
+            {
+                case ProceduralHexResource.Bonus: return new Color(0.32f, 0.92f, 0.47f);
+                case ProceduralHexResource.Strategic: return new Color(0.92f, 0.24f, 0.18f);
+                case ProceduralHexResource.Luxury: return new Color(1f, 0.78f, 0.18f);
+                case ProceduralHexResource.Marine: return new Color(0.12f, 0.82f, 0.94f);
+                default: return Color.white;
+            }
+        }
+
+        private void OnValidate()
+        {
+            playerCount = Mathf.Max(1, playerCount);
+            tileRadius = Mathf.Max(0.25f, tileRadius);
+            renderSubdivisions = Mathf.Clamp(renderSubdivisions, 2, 10);
+        }
+
+        private readonly struct TerrainSample
+        {
+            public readonly float Height;
+            public readonly float Temperature;
+            public readonly float Humidity;
+            public readonly float Latitude;
+            public readonly float Ridge;
+            public readonly bool IsLand;
+            public readonly float BeachBlend;
+            public readonly Color BiomeColor;
+
+            public TerrainSample(
+                float height,
+                float temperature,
+                float humidity,
+                float latitude,
+                float ridge,
+                bool isLand,
+                float beachBlend,
+                Color biomeColor)
+            {
+                Height = height;
+                Temperature = temperature;
+                Humidity = humidity;
+                Latitude = latitude;
+                Ridge = ridge;
+                IsLand = isLand;
+                BeachBlend = beachBlend;
+                BiomeColor = biomeColor;
+            }
+        }
+
+        private sealed class MeshLayer
+        {
+            public readonly string Name;
+            public readonly Mesh Mesh;
+            public readonly Material Material;
+            public readonly bool UsesPeriodicTerrainShader;
+            public readonly bool IsOcean;
+
+            public MeshLayer(
+                string name,
+                Mesh mesh,
+                Material material,
+                bool usesPeriodicTerrainShader,
+                bool isOcean)
+            {
+                Name = name;
+                Mesh = mesh;
+                Material = material;
+                UsesPeriodicTerrainShader = usesPeriodicTerrainShader;
+                IsOcean = isOcean;
+            }
+        }
+
+        private sealed class HexTile
+        {
+            public bool IsLand;
+            public float Elevation;
+            public float Temperature;
+            public float Humidity;
+            public bool HasRiver;
+            public bool HasRiverNext;
+            public bool HasFreshWater;
+            public bool IsStartingLocation;
+            public Vector2Int RiverNext;
+            public ProceduralHexTerrain Terrain;
+            public ProceduralHexFeature Feature;
+            public ProceduralHexResource Resource;
+        }
+
+        private sealed class StartCandidate
+        {
+            public readonly Vector2Int Position;
+            public readonly float Score;
+            public bool Selected;
+
+            public StartCandidate(Vector2Int position, float score)
+            {
+                Position = position;
+                Score = score;
+            }
+        }
+
+        private sealed class HexMeshBuilder
+        {
+            private readonly List<Vector3> vertices = new List<Vector3>();
+            private readonly List<int> triangles = new List<int>();
+
+            public void AddHexPrism(Vector3 center, float radius, float bottom, float top)
+            {
+                int topCenter = vertices.Count;
+                vertices.Add(new Vector3(center.x, top, center.z));
+                int ringStart = vertices.Count;
+                for (int i = 0; i < 6; i++)
+                {
+                    float angle = Mathf.Deg2Rad * (30f + 60f * i);
+                    vertices.Add(new Vector3(
+                        center.x + Mathf.Cos(angle) * radius,
+                        top,
+                        center.z + Mathf.Sin(angle) * radius));
+                }
+
+                for (int i = 0; i < 6; i++)
+                {
+                    int next = (i + 1) % 6;
+                    triangles.Add(topCenter);
+                    triangles.Add(ringStart + next);
+                    triangles.Add(ringStart + i);
+
+                    int bottomFirst = vertices.Count;
+                    vertices.Add(new Vector3(vertices[ringStart + i].x, bottom, vertices[ringStart + i].z));
+                    vertices.Add(new Vector3(vertices[ringStart + next].x, bottom, vertices[ringStart + next].z));
+                    triangles.Add(ringStart + i);
+                    triangles.Add(ringStart + next);
+                    triangles.Add(bottomFirst);
+                    triangles.Add(ringStart + next);
+                    triangles.Add(bottomFirst + 1);
+                    triangles.Add(bottomFirst);
+                }
+            }
+
+            public void AddCone(Vector3 baseCenter, float radius, float height, int sides)
+            {
+                int baseIndex = vertices.Count;
+                vertices.Add(baseCenter);
+                int ringStart = vertices.Count;
+                for (int i = 0; i < sides; i++)
+                {
+                    float angle = Mathf.PI * 2f * i / sides;
+                    vertices.Add(baseCenter + new Vector3(
+                        Mathf.Cos(angle) * radius,
+                        0f,
+                        Mathf.Sin(angle) * radius));
+                }
+
+                int tipIndex = vertices.Count;
+                vertices.Add(baseCenter + Vector3.up * height);
+                for (int i = 0; i < sides; i++)
+                {
+                    int next = (i + 1) % sides;
+                    triangles.Add(ringStart + i);
+                    triangles.Add(tipIndex);
+                    triangles.Add(ringStart + next);
+                    triangles.Add(baseIndex);
+                    triangles.Add(ringStart + next);
+                    triangles.Add(ringStart + i);
+                }
+            }
+
+            public void AddOctahedron(Vector3 center, float radius, float height)
+            {
+                int first = vertices.Count;
+                vertices.Add(center + Vector3.up * (height * 0.5f));
+                vertices.Add(center + Vector3.down * (height * 0.5f));
+                vertices.Add(center + Vector3.right * radius);
+                vertices.Add(center + Vector3.left * radius);
+                vertices.Add(center + Vector3.forward * radius);
+                vertices.Add(center + Vector3.back * radius);
+                int[,] faces =
+                {
+                    { 0, 2, 4 }, { 0, 4, 3 }, { 0, 3, 5 }, { 0, 5, 2 },
+                    { 1, 4, 2 }, { 1, 3, 4 }, { 1, 5, 3 }, { 1, 2, 5 }
+                };
+                for (int i = 0; i < faces.GetLength(0); i++)
+                {
+                    triangles.Add(first + faces[i, 0]);
+                    triangles.Add(first + faces[i, 1]);
+                    triangles.Add(first + faces[i, 2]);
+                }
+            }
+
+            public void AddRibbon(Vector3 start, Vector3 end, float halfWidth)
+            {
+                Vector3 direction = end - start;
+                direction.y = 0f;
+                if (direction.sqrMagnitude < 0.0001f)
+                    return;
+
+                Vector3 side = Vector3.Cross(direction.normalized, Vector3.up) * halfWidth;
+                int first = vertices.Count;
+                vertices.Add(start - side);
+                vertices.Add(start + side);
+                vertices.Add(end - side);
+                vertices.Add(end + side);
+                triangles.Add(first);
+                triangles.Add(first + 1);
+                triangles.Add(first + 2);
+                triangles.Add(first + 2);
+                triangles.Add(first + 1);
+                triangles.Add(first + 3);
+            }
+
+            public Mesh Build(string meshName)
+            {
+                if (vertices.Count == 0)
+                    return null;
+
+                var mesh = new Mesh
+                {
+                    name = meshName,
+                    indexFormat = vertices.Count > 65535
+                        ? IndexFormat.UInt32
+                        : IndexFormat.UInt16
+                };
+                mesh.SetVertices(vertices);
+                mesh.SetTriangles(triangles, 0);
+                mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+        }
+    }
+}

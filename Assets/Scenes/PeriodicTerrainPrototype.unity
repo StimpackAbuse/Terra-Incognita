@@ -481,6 +481,9 @@ MonoBehaviour:
   seaLevel: 4
   heightOffset: 4
   heightAmplitude: 44.4
+  mountainStrength: 12
+  canyonDepth: 5
+  riverDepth: 2
   planetAspectRatio: 1.7777778
   temperatureNoiseCycles: 2
   humidityNoiseCycles: 3
@@ -602,6 +605,8 @@ MonoBehaviour:
   createTerrainColliders: 1
   terrainMaterial: {fileID: 2100000, guid: d9d03404ca1f4bd6bf37ad8a8726b344, type: 2}
   oceanMaterial: {fileID: 2100000, guid: efcfbe176190a3c47b65c11434818006, type: 2}
+  createBiomeDecorations: 1
+  decorationSpacing: 5
 --- !u!4 &1086933829
 Transform:
   m_ObjectHideFlags: 0

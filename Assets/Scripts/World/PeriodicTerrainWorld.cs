@@ -19,6 +19,11 @@ namespace TerraIncognita.World
         [SerializeField] private float heightOffset = 4f;
         [SerializeField] private float heightAmplitude = 18f;
 
+        [Header("Landforms")]
+        [SerializeField, Min(0f)] private float mountainStrength = 12f;
+        [SerializeField, Min(0f)] private float canyonDepth = 5f;
+        [SerializeField, Min(0f)] private float riverDepth = 2f;
+
         [Header("Biome Climate")]
         [SerializeField, Min(0.1f)] private float planetAspectRatio = 16f / 9f;
         [SerializeField, Min(1)] private int temperatureNoiseCycles = 2;
@@ -47,6 +52,8 @@ namespace TerraIncognita.World
         [SerializeField] private bool createTerrainColliders = true;
         [SerializeField] private Material terrainMaterial;
         [SerializeField] private Material oceanMaterial;
+        [SerializeField] private bool createBiomeDecorations = true;
+        [SerializeField, Min(2f)] private float decorationSpacing = 7f;
 
         private readonly Dictionary<Vector2Int, PeriodicTerrainChunk> chunks = new();
         private readonly HashSet<Vector2Int> requiredChunks = new();
@@ -122,7 +129,10 @@ namespace TerraIncognita.World
                 persistence,
                 heightOffset,
                 heightAmplitude,
-                seaLevel);
+                seaLevel,
+                mountainStrength,
+                canyonDepth,
+                riverDepth);
             CreateClimateSystem();
 
             GameObject root = new GameObject("Generated Terrain Chunks");
@@ -426,7 +436,10 @@ namespace TerraIncognita.World
                 createTerrainColliders,
                 worldWidth,
                 climate,
-                biomeDebugView);
+                biomeDebugView,
+                seed,
+                createBiomeDecorations,
+                decorationSpacing);
         }
 
         private void RefreshSeaLevelDependentTerrain()
@@ -453,7 +466,10 @@ namespace TerraIncognita.World
                     persistence,
                     heightOffset,
                     heightAmplitude,
-                    seaLevel);
+                    seaLevel,
+                    mountainStrength,
+                    canyonDepth,
+                    riverDepth);
             }
 
             if (climate == null)
@@ -497,6 +513,10 @@ namespace TerraIncognita.World
             octaveCount = Mathf.Clamp(octaveCount, 1, 8);
             persistence = Mathf.Clamp01(persistence);
             heightAmplitude = Mathf.Max(0f, heightAmplitude);
+            mountainStrength = Mathf.Max(0f, mountainStrength);
+            canyonDepth = Mathf.Max(0f, canyonDepth);
+            riverDepth = Mathf.Max(0f, riverDepth);
+            decorationSpacing = Mathf.Max(2f, decorationSpacing);
             planetAspectRatio = Mathf.Max(0.1f, planetAspectRatio);
             temperatureNoiseCycles = Mathf.Max(1, temperatureNoiseCycles);
             humidityNoiseCycles = Mathf.Max(1, humidityNoiseCycles);

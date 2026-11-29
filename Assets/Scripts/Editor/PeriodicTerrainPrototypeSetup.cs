@@ -535,6 +535,8 @@ namespace TerraIncognita.EditorTools
             serializedWorld.FindProperty("targetCamera").objectReferenceValue = camera;
             serializedWorld.FindProperty("terrainMaterial").objectReferenceValue = terrainMaterial;
             serializedWorld.FindProperty("oceanMaterial").objectReferenceValue = oceanMaterial;
+            serializedWorld.FindProperty("createBiomeDecorations").boolValue = true;
+            serializedWorld.FindProperty("decorationSpacing").floatValue = 5f;
             serializedWorld.ApplyModifiedPropertiesWithoutUndo();
 
             SerializedObject serializedCamera = new SerializedObject(

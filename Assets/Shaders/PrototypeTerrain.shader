@@ -5,6 +5,7 @@ Shader "TerraIncognita/PrototypeTerrain"
         _Level1Color ("Land", Color) = (0.24, 0.39, 0.19, 1)
         _RockColor ("Rock", Color) = (0.31, 0.3, 0.27, 1)
         _SandColor ("Shore", Color) = (0.68, 0.59, 0.38, 1)
+        _RiverColor ("River", Color) = (0.13, 0.38, 0.48, 1)
         _NoiseScale ("Noise Scale", Float) = 24
         _NoiseStrength ("Noise Strength", Range(0, 1)) = 0.22
         _SlopeStart ("Rock Slope Start", Range(0, 1)) = 0.24
@@ -43,6 +44,7 @@ Shader "TerraIncognita/PrototypeTerrain"
                 half4 _Level1Color;
                 half4 _RockColor;
                 half4 _SandColor;
+                half4 _RiverColor;
                 float _NoiseScale;
                 half _NoiseStrength;
                 half _SlopeStart;
@@ -194,6 +196,7 @@ Shader "TerraIncognita/PrototypeTerrain"
                 }
 
                 half3 color = lerp(_Level1Color.rgb, input.biomeColor.rgb, 0.8h);
+                color = lerp(color, _RiverColor.rgb, saturate(input.color.r));
 
                 half noise = (half)PeriodicNoise(input.positionWS, input.positionWS.x);
                 color *= 1.0h + (noise - 0.5h) * _NoiseStrength;
