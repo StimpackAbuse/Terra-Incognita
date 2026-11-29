@@ -30,6 +30,7 @@ namespace TerraIncognita.Core
         {
             HandlePan();
             HandleZoom();
+            ClampCameraNorthSouth();
             WrapCameraX();
         }
 
@@ -109,6 +110,72 @@ namespace TerraIncognita.Core
             }
         }
 
+        private void ClampCameraNorthSouth()
+        {
+            if (terrainWorld == null || controlledCamera == null)
+                return;
+
+            float halfWorldSpan = terrainWorld.PlanetNorthSouthSpan * 0.5f;
+            float correction;
+            if (TryGetViewportZBounds(out float minZ, out float maxZ))
+            {
+                if (maxZ - minZ >= terrainWorld.PlanetNorthSouthSpan)
+                {
+                    if (!TryGetFocusPosition(out Vector3 focusPosition))
+                        return;
+
+                    correction = -focusPosition.z;
+                }
+                else if (minZ < -halfWorldSpan)
+                {
+                    correction = -halfWorldSpan - minZ;
+                }
+                else if (maxZ > halfWorldSpan)
+                {
+                    correction = halfWorldSpan - maxZ;
+                }
+                else
+                {
+                    return;
+                }
+            }
+            else
+            {
+                if (!TryGetFocusPosition(out Vector3 focusPosition))
+                    return;
+
+                correction = Mathf.Clamp(
+                    focusPosition.z,
+                    -halfWorldSpan,
+                    halfWorldSpan) - focusPosition.z;
+            }
+
+            transform.position += Vector3.forward * correction;
+        }
+
+        private bool TryGetViewportZBounds(out float minZ, out float maxZ)
+        {
+            minZ = float.PositiveInfinity;
+            maxZ = float.NegativeInfinity;
+            Plane worldPlane = new Plane(
+                Vector3.up,
+                new Vector3(0f, terrainWorld.SeaLevel, 0f));
+
+            for (int i = 0; i < 4; i++)
+            {
+                Ray ray = controlledCamera.ViewportPointToRay(
+                    new Vector3(i == 1 || i == 2 ? 1f : 0f, i >= 2 ? 1f : 0f));
+                if (!worldPlane.Raycast(ray, out float distance))
+                    return false;
+
+                float z = ray.GetPoint(distance).z;
+                minZ = Mathf.Min(minZ, z);
+                maxZ = Mathf.Max(maxZ, z);
+            }
+
+            return true;
+        }
+
         public void MoveFocusToWorldPosition(float worldX, float worldZ)
         {
             if (terrainWorld == null || controlledCamera == null)
@@ -134,6 +201,7 @@ namespace TerraIncognita.Core
             }
 
             WrapCameraX();
+            ClampCameraNorthSouth();
         }
 
         public bool TryGetFocusPosition(out Vector3 focusPosition)

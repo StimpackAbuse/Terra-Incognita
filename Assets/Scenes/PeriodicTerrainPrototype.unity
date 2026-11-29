@@ -175,21 +175,6 @@ MonoBehaviour:
   m_BlockingMask:
     serializedVersion: 2
     m_Bits: 4294967295
---- !u!114 &981112244
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 327668970}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: c43f9b9f1fb74beab7d0f0d7b8a4c261, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.UI.PeriodicTerrainMinimap
-  terrainWorld: {fileID: 1086933828}
-  mainCamera: {fileID: 923634906}
-  mapHeight: 135
 --- !u!223 &327668973
 Canvas:
   m_ObjectHideFlags: 0
@@ -445,6 +430,21 @@ MonoBehaviour:
     m_VarianceClampScale: 0.9
     m_ContrastAdaptiveSharpening: 0
   m_Version: 2
+--- !u!114 &981112244
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 327668970}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c43f9b9f1fb74beab7d0f0d7b8a4c261, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.UI.PeriodicTerrainMinimap
+  terrainWorld: {fileID: 1086933828}
+  mainCamera: {fileID: 923634906}
+  mapHeight: 135
 --- !u!1 &1086933827
 GameObject:
   m_ObjectHideFlags: 0
@@ -476,11 +476,122 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.PeriodicTerrainWorld
   targetCamera: {fileID: 923634906}
-  worldWidth: 256
+  worldWidth: 1024
   seed: 13579
-  seaLevel: 0
+  seaLevel: 4
   heightOffset: 4
-  heightAmplitude: 18
+  heightAmplitude: 44.4
+  planetAspectRatio: 1.7777778
+  temperatureNoiseCycles: 2
+  humidityNoiseCycles: 3
+  precipitationNoiseCycles: 4
+  temperatureNoiseStrength: 0.1
+  humidityNoiseStrength: 0.24
+  precipitationNoiseStrength: 0.18
+  altitudeCoolingPerMeter: 0.008
+  coastalHumidityBoost: 0.18
+  orographicPrecipitationStrength: 0.12
+  biomeProfiles:
+  - type: 1
+    displayName: Wetland
+    displayColor: {r: 0.16, g: 0.43, b: 0.32, a: 1}
+    minimumTemperature: 0.18
+    maximumTemperature: 0.95
+    minimumHumidity: 0.62
+    maximumHumidity: 1
+    minimumPrecipitation: 0.42
+    maximumPrecipitation: 1
+    minimumElevation: 0
+    maximumElevation: 18
+  - type: 2
+    displayName: Tropical Rainforest
+    displayColor: {r: 0.12, g: 0.48, b: 0.22, a: 1}
+    minimumTemperature: 0.68
+    maximumTemperature: 1
+    minimumHumidity: 0.58
+    maximumHumidity: 1
+    minimumPrecipitation: 0.48
+    maximumPrecipitation: 1
+    minimumElevation: 0
+    maximumElevation: 36
+  - type: 3
+    displayName: Savanna
+    displayColor: {r: 0.68, g: 0.63, b: 0.26, a: 1}
+    minimumTemperature: 0.6
+    maximumTemperature: 1
+    minimumHumidity: 0.22
+    maximumHumidity: 0.66
+    minimumPrecipitation: 0.18
+    maximumPrecipitation: 0.66
+    minimumElevation: 0
+    maximumElevation: 48
+  - type: 4
+    displayName: Desert
+    displayColor: {r: 0.82, g: 0.62, b: 0.34, a: 1}
+    minimumTemperature: 0.35
+    maximumTemperature: 1
+    minimumHumidity: 0
+    maximumHumidity: 0.26
+    minimumPrecipitation: 0
+    maximumPrecipitation: 0.2
+    minimumElevation: 0
+    maximumElevation: 100
+  - type: 5
+    displayName: Temperate Forest
+    displayColor: {r: 0.18, g: 0.42, b: 0.28, a: 1}
+    minimumTemperature: 0.36
+    maximumTemperature: 0.76
+    minimumHumidity: 0.45
+    maximumHumidity: 0.88
+    minimumPrecipitation: 0.36
+    maximumPrecipitation: 0.88
+    minimumElevation: 0
+    maximumElevation: 55
+  - type: 6
+    displayName: Grassland
+    displayColor: {r: 0.55, g: 0.62, b: 0.29, a: 1}
+    minimumTemperature: 0.28
+    maximumTemperature: 0.82
+    minimumHumidity: 0.18
+    maximumHumidity: 0.62
+    minimumPrecipitation: 0.14
+    maximumPrecipitation: 0.62
+    minimumElevation: 0
+    maximumElevation: 70
+  - type: 7
+    displayName: Boreal Forest
+    displayColor: {r: 0.2, g: 0.38, b: 0.36, a: 1}
+    minimumTemperature: 0.12
+    maximumTemperature: 0.5
+    minimumHumidity: 0.4
+    maximumHumidity: 0.9
+    minimumPrecipitation: 0.28
+    maximumPrecipitation: 0.82
+    minimumElevation: 0
+    maximumElevation: 64
+  - type: 8
+    displayName: Tundra
+    displayColor: {r: 0.58, g: 0.65, b: 0.6, a: 1}
+    minimumTemperature: 0
+    maximumTemperature: 0.31
+    minimumHumidity: 0.16
+    maximumHumidity: 0.76
+    minimumPrecipitation: 0.08
+    maximumPrecipitation: 0.56
+    minimumElevation: 0
+    maximumElevation: 90
+  - type: 9
+    displayName: Alpine
+    displayColor: {r: 0.72, g: 0.71, b: 0.66, a: 1}
+    minimumTemperature: 0
+    maximumTemperature: 0.55
+    minimumHumidity: 0.12
+    maximumHumidity: 0.9
+    minimumPrecipitation: 0.08
+    maximumPrecipitation: 0.9
+    minimumElevation: 16
+    maximumElevation: 1000
+  biomeDebugView: 4
   baseCycles: 3
   octaveCount: 4
   persistence: 0.5
@@ -489,7 +600,7 @@ MonoBehaviour:
   extraChunkMargin: 1
   maxChunksPerFrame: 2
   createTerrainColliders: 1
-  terrainMaterial: {fileID: 2100000, guid: 40000000000000000000000000000001, type: 2}
+  terrainMaterial: {fileID: 2100000, guid: d9d03404ca1f4bd6bf37ad8a8726b344, type: 2}
   oceanMaterial: {fileID: 2100000, guid: efcfbe176190a3c47b65c11434818006, type: 2}
 --- !u!4 &1086933829
 Transform:

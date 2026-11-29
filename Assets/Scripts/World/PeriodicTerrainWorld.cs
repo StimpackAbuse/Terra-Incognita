@@ -19,6 +19,21 @@ namespace TerraIncognita.World
         [SerializeField] private float heightOffset = 4f;
         [SerializeField] private float heightAmplitude = 18f;
 
+        [Header("Biome Climate")]
+        [SerializeField, Min(0.1f)] private float planetAspectRatio = 16f / 9f;
+        [SerializeField, Min(1)] private int temperatureNoiseCycles = 2;
+        [SerializeField, Min(1)] private int humidityNoiseCycles = 3;
+        [SerializeField, Min(1)] private int precipitationNoiseCycles = 4;
+        [SerializeField, Min(0f)] private float temperatureNoiseStrength = 0.1f;
+        [SerializeField, Min(0f)] private float humidityNoiseStrength = 0.24f;
+        [SerializeField, Min(0f)] private float precipitationNoiseStrength = 0.18f;
+        [SerializeField, Min(0f)] private float altitudeCoolingPerMeter = 0.008f;
+        [SerializeField, Range(0f, 1f)] private float coastalHumidityBoost = 0.18f;
+        [SerializeField, Range(0f, 1f)] private float orographicPrecipitationStrength = 0.12f;
+        [SerializeField] private BiomeProfile[] biomeProfiles =
+            BiomeProfile.CreateDefaultProfiles();
+        [SerializeField] private BiomeDebugView biomeDebugView;
+
         [Header("Periodic Perlin Noise")]
         [SerializeField] private int baseCycles = 3;
         [SerializeField, Range(1, 8)] private int octaveCount = 4;
@@ -40,13 +55,17 @@ namespace TerraIncognita.World
         private readonly List<Vector2Int> chunksToRemove = new();
         private readonly ChunkDistanceComparer chunkDistanceComparer = new();
         private PeriodicTerrainNoise noise;
+        private PeriodicTerrainClimate climate;
         private Transform chunkRoot;
         private Transform navigationInterest;
         private int chunkVersion;
         private float nextWrapDiagnosticTime;
+        private float appliedSeaLevel;
 
         public float WorldWidth => worldWidth;
         public float SeaLevel => seaLevel;
+        public float PlanetNorthSouthSpan => worldWidth / planetAspectRatio;
+        public BiomeDebugView CurrentBiomeDebugView => biomeDebugView;
         public float ChunkSize => chunkSize;
         public int ActiveChunkCount => chunks.Count;
         public int PooledChunkCount => chunkPool.Count;
@@ -92,6 +111,7 @@ namespace TerraIncognita.World
             worldWidth = Mathf.Max(1f, worldWidth);
             chunkSize = Mathf.Max(1f, chunkSize);
             chunkResolution = Mathf.Max(2, chunkResolution);
+            planetAspectRatio = Mathf.Max(0.1f, planetAspectRatio);
             baseCycles = Mathf.Max(1, baseCycles);
             octaveCount = Mathf.Clamp(octaveCount, 1, 8);
             noise = new PeriodicTerrainNoise(
@@ -103,6 +123,7 @@ namespace TerraIncognita.World
                 heightOffset,
                 heightAmplitude,
                 seaLevel);
+            CreateClimateSystem();
 
             GameObject root = new GameObject("Generated Terrain Chunks");
             chunkRoot = root.transform;
@@ -112,7 +133,10 @@ namespace TerraIncognita.World
         private void LateUpdate()
         {
             if (targetCamera != null)
+            {
+                RefreshSeaLevelDependentTerrain();
                 UpdateVisibleChunks();
+            }
         }
 
         public void RegisterNavigationInterest(Transform interest)
@@ -123,7 +147,10 @@ namespace TerraIncognita.World
         public void RefreshChunks()
         {
             if (targetCamera != null)
+            {
+                RefreshSeaLevelDependentTerrain();
                 UpdateVisibleChunks();
+            }
         }
 
         public float GetHeight(float worldX, float worldZ)
@@ -135,6 +162,49 @@ namespace TerraIncognita.World
         public bool IsOcean(float worldX, float worldZ)
         {
             return GetHeight(worldX, worldZ) <= seaLevel;
+        }
+
+        public TerrainClimateData GetClimateData(float worldX, float worldZ)
+        {
+            EnsureNoiseInitialized();
+            RefreshSeaLevelDependentTerrain();
+            float height = GetHeight(worldX, worldZ);
+            float reliefSampleDistance = Mathf.Max(
+                0.5f,
+                chunkSize / Mathf.Max(2, chunkResolution));
+            float localRelief = Mathf.Max(
+                Mathf.Max(
+                    Mathf.Abs(height - GetHeight(
+                        worldX - reliefSampleDistance,
+                        worldZ)),
+                    Mathf.Abs(height - GetHeight(
+                        worldX + reliefSampleDistance,
+                        worldZ))),
+                Mathf.Max(
+                    Mathf.Abs(height - GetHeight(
+                        worldX,
+                        worldZ - reliefSampleDistance)),
+                    Mathf.Abs(height - GetHeight(
+                        worldX,
+                        worldZ + reliefSampleDistance))));
+            return climate.Sample(
+                worldX,
+                worldZ,
+                height,
+                height,
+                localRelief);
+        }
+
+        public void SetBiomeDebugView(BiomeDebugView view)
+        {
+            biomeDebugView = view;
+            for (int i = 0; i < chunkRoot.childCount; i++)
+            {
+                PeriodicTerrainChunk chunk =
+                    chunkRoot.GetChild(i).GetComponent<PeriodicTerrainChunk>();
+                if (chunk != null)
+                    chunk.SetBiomeDebugView(view);
+            }
         }
 
         public Vector3 GetNearestWrappedPosition(Vector3 origin, Vector3 destination)
@@ -329,7 +399,6 @@ namespace TerraIncognita.World
             if (chunkPool.Count > 0)
             {
                 chunk = chunkPool.Pop();
-                chunk.gameObject.SetActive(true);
             }
             else
             {
@@ -338,6 +407,13 @@ namespace TerraIncognita.World
                 chunk = chunkObject.AddComponent<PeriodicTerrainChunk>();
             }
 
+            BuildChunk(key, chunk);
+            chunk.gameObject.SetActive(true);
+            chunks.Add(key, chunk);
+        }
+
+        private void BuildChunk(Vector2Int key, PeriodicTerrainChunk chunk)
+        {
             chunk.Build(
                 key.x,
                 key.y,
@@ -347,24 +423,66 @@ namespace TerraIncognita.World
                 noise,
                 terrainMaterial,
                 oceanMaterial,
-                createTerrainColliders);
-            chunks.Add(key, chunk);
+                createTerrainColliders,
+                worldWidth,
+                climate,
+                biomeDebugView);
+        }
+
+        private void RefreshSeaLevelDependentTerrain()
+        {
+            if (climate == null || appliedSeaLevel == seaLevel)
+            {
+                return;
+            }
+
+            CreateClimateSystem();
+            foreach (KeyValuePair<Vector2Int, PeriodicTerrainChunk> entry in chunks)
+                BuildChunk(entry.Key, entry.Value);
         }
 
         private void EnsureNoiseInitialized()
         {
-            if (noise != null)
-                return;
+            if (noise == null)
+            {
+                noise = new PeriodicTerrainNoise(
+                    seed,
+                    worldWidth,
+                    baseCycles,
+                    octaveCount,
+                    persistence,
+                    heightOffset,
+                    heightAmplitude,
+                    seaLevel);
+            }
 
-            noise = new PeriodicTerrainNoise(
+            if (climate == null)
+                CreateClimateSystem();
+        }
+
+        private void CreateClimateSystem()
+        {
+            if (biomeProfiles == null || biomeProfiles.Length == 0)
+                biomeProfiles = BiomeProfile.CreateDefaultProfiles();
+
+            climate = new PeriodicTerrainClimate(
                 seed,
                 worldWidth,
-                baseCycles,
-                octaveCount,
-                persistence,
-                heightOffset,
-                heightAmplitude,
-                seaLevel);
+                chunkSize * 2f,
+                PlanetNorthSouthSpan,
+                temperatureNoiseCycles,
+                humidityNoiseCycles,
+                precipitationNoiseCycles,
+                temperatureNoiseStrength,
+                humidityNoiseStrength,
+                precipitationNoiseStrength,
+                altitudeCoolingPerMeter,
+                coastalHumidityBoost,
+                orographicPrecipitationStrength,
+                seaLevel,
+                new Color(0.09f, 0.34f, 0.46f),
+                biomeProfiles);
+            appliedSeaLevel = seaLevel;
         }
 
         private void OnValidate()
@@ -379,6 +497,16 @@ namespace TerraIncognita.World
             octaveCount = Mathf.Clamp(octaveCount, 1, 8);
             persistence = Mathf.Clamp01(persistence);
             heightAmplitude = Mathf.Max(0f, heightAmplitude);
+            planetAspectRatio = Mathf.Max(0.1f, planetAspectRatio);
+            temperatureNoiseCycles = Mathf.Max(1, temperatureNoiseCycles);
+            humidityNoiseCycles = Mathf.Max(1, humidityNoiseCycles);
+            precipitationNoiseCycles = Mathf.Max(1, precipitationNoiseCycles);
+            temperatureNoiseStrength = Mathf.Max(0f, temperatureNoiseStrength);
+            humidityNoiseStrength = Mathf.Max(0f, humidityNoiseStrength);
+            precipitationNoiseStrength = Mathf.Max(0f, precipitationNoiseStrength);
+            altitudeCoolingPerMeter = Mathf.Max(0f, altitudeCoolingPerMeter);
+            coastalHumidityBoost = Mathf.Clamp01(coastalHumidityBoost);
+            orographicPrecipitationStrength = Mathf.Clamp01(orographicPrecipitationStrength);
             extraChunkMargin = Mathf.Max(0, extraChunkMargin);
             maxChunksPerFrame = Mathf.Max(1, maxChunksPerFrame);
         }

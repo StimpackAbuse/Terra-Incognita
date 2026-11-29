@@ -15,7 +15,12 @@ namespace TerraIncognita.World
         private static readonly List<Vector3> LandVertices = new List<Vector3>();
         private static readonly List<Vector3> LandNormals = new List<Vector3>();
         private static readonly List<Vector2> LandUvs = new List<Vector2>();
+        private static readonly List<Vector4> TerrainClimateData = new List<Vector4>();
+        private static readonly List<Vector4> TerrainBiomeColors = new List<Vector4>();
         private static readonly List<int> LandTriangles = new List<int>();
+        private static readonly int WorldWidthProperty = Shader.PropertyToID("_WorldWidth");
+        private static readonly int BiomeDebugViewProperty =
+            Shader.PropertyToID("_BiomeDebugView");
 
         private Mesh terrainMesh;
         private Mesh landMesh;
@@ -23,6 +28,7 @@ namespace TerraIncognita.World
         private Vector3[] terrainVertices;
         private Vector3[] terrainNormals;
         private Vector2[] terrainUvs;
+        private Color[] terrainColors;
         private int[] terrainTriangles;
         private float[] sampledHeights;
         private Vector3[] oceanVertices = new Vector3[4];
@@ -31,6 +37,7 @@ namespace TerraIncognita.World
         private int bufferResolution = -1;
         private MeshFilter terrainFilter;
         private MeshRenderer terrainRenderer;
+        private MaterialPropertyBlock terrainProperties;
         private MeshCollider terrainCollider;
         private Transform oceanSurface;
         private MeshFilter oceanFilter;
@@ -45,7 +52,10 @@ namespace TerraIncognita.World
             PeriodicTerrainNoise noise,
             Material terrainMaterial,
             Material oceanMaterial,
-            bool createCollider)
+            bool createCollider,
+            float worldWidth,
+            PeriodicTerrainClimate climate,
+            BiomeDebugView biomeDebugView)
         {
             using (BuildMarker.Auto())
             {
@@ -56,15 +66,35 @@ namespace TerraIncognita.World
                 name = $"Terrain Chunk ({chunkX}, {chunkZ})";
                 transform.position = new Vector3(chunkX * chunkSize, 0f, chunkZ * chunkSize);
 
-                CreateTerrainMesh(chunkX, chunkZ, chunkSize, resolution, noise);
+                CreateTerrainMesh(
+                    chunkX,
+                    chunkZ,
+                    chunkSize,
+                    resolution,
+                    seaLevel,
+                    noise,
+                    climate);
                 CreateLandMesh(seaLevel);
                 terrainFilter.sharedMesh = terrainMesh;
                 terrainRenderer.sharedMaterial = terrainMaterial;
                 terrainRenderer.shadowCastingMode = ShadowCastingMode.On;
                 terrainRenderer.receiveShadows = true;
+                if (terrainProperties == null)
+                    terrainProperties = new MaterialPropertyBlock();
+                terrainProperties.SetFloat(WorldWidthProperty, worldWidth);
+                terrainProperties.SetFloat(
+                    BiomeDebugViewProperty,
+                    (float)biomeDebugView);
+                terrainRenderer.SetPropertyBlock(terrainProperties);
 
                 if (terrainCollider != null)
-                    terrainCollider.sharedMesh = landMesh;
+                {
+                    bool hasColliderGeometry =
+                        createCollider && landMesh.vertexCount > 0;
+                    terrainCollider.sharedMesh =
+                        hasColliderGeometry ? landMesh : null;
+                    terrainCollider.enabled = hasColliderGeometry;
+                }
 
                 CreateOceanMesh(chunkSize, seaLevel + 0.02f);
                 oceanFilter.sharedMesh = oceanMesh;
@@ -72,6 +102,23 @@ namespace TerraIncognita.World
                 oceanRenderer.shadowCastingMode = ShadowCastingMode.Off;
                 oceanRenderer.receiveShadows = false;
             }
+        }
+
+        public void SetBiomeDebugView(BiomeDebugView biomeDebugView)
+        {
+            if (terrainRenderer == null)
+                return;
+
+            if (terrainProperties == null)
+            {
+                terrainProperties = new MaterialPropertyBlock();
+                terrainRenderer.GetPropertyBlock(terrainProperties);
+            }
+
+            terrainProperties.SetFloat(
+                BiomeDebugViewProperty,
+                (float)biomeDebugView);
+            terrainRenderer.SetPropertyBlock(terrainProperties);
         }
 
         private void EnsureComponents(bool createCollider)
@@ -116,7 +163,9 @@ namespace TerraIncognita.World
             int chunkZ,
             float chunkSize,
             int resolution,
-            PeriodicTerrainNoise noise)
+            float seaLevel,
+            PeriodicTerrainNoise noise,
+            PeriodicTerrainClimate climate)
         {
             int side = resolution + 1;
             float spacing = chunkSize / resolution;
@@ -161,9 +210,38 @@ namespace TerraIncognita.World
             }
 
             terrainMesh.Clear(true);
+            TerrainClimateData.Clear();
+            TerrainBiomeColors.Clear();
+            TerrainClimateData.Capacity = Mathf.Max(
+                TerrainClimateData.Capacity,
+                terrainVertices.Length);
+            TerrainBiomeColors.Capacity = Mathf.Max(
+                TerrainBiomeColors.Capacity,
+                terrainVertices.Length);
+            for (int i = 0; i < terrainVertices.Length; i++)
+            {
+                Vector3 position = terrainVertices[i];
+                TerrainClimateData climateData = climate.Sample(
+                    worldBaseX + position.x,
+                    worldBaseZ + position.z,
+                    position.y,
+                    position.y,
+                    0f);
+                TerrainClimateData.Add(climateData.ToClimateVector());
+                TerrainBiomeColors.Add(climateData.ToBiomeColorVector());
+                float beachBlend = 1f - Mathf.InverseLerp(
+                    seaLevel,
+                    seaLevel + 3f,
+                    position.y);
+                terrainColors[i] = new Color(0f, 0f, beachBlend, 1f);
+            }
+
             terrainMesh.vertices = terrainVertices;
             terrainMesh.normals = terrainNormals;
             terrainMesh.uv = terrainUvs;
+            terrainMesh.colors = terrainColors;
+            terrainMesh.SetUVs(1, TerrainClimateData);
+            terrainMesh.SetUVs(2, TerrainBiomeColors);
             terrainMesh.triangles = terrainTriangles;
             terrainMesh.RecalculateBounds();
         }
@@ -306,6 +384,7 @@ namespace TerraIncognita.World
             terrainVertices = new Vector3[side * side];
             terrainNormals = new Vector3[terrainVertices.Length];
             terrainUvs = new Vector2[terrainVertices.Length];
+            terrainColors = new Color[terrainVertices.Length];
             terrainTriangles = new int[resolution * resolution * 6];
             sampledHeights = new float[(resolution * 2 + 3) * (resolution * 2 + 3)];
 

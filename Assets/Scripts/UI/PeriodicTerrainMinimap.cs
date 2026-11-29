@@ -3,6 +3,7 @@ using TerraIncognita.Core;
 using TerraIncognita.World;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace TerraIncognita.UI
@@ -18,7 +19,6 @@ namespace TerraIncognita.UI
         private const int SamplesPerFrame = 128;
         private const int WrappedViewportCopies = 3;
         private const float ViewportLineThickness = 2f;
-        private const float MapAspectRatio = 16f / 9f;
 
         [SerializeField] private PeriodicTerrainWorld terrainWorld;
         [SerializeField] private Camera mainCamera;
@@ -30,7 +30,11 @@ namespace TerraIncognita.UI
         private Texture2D mapTexture;
         private float[] heightSamples;
         private bool[] oceanSamples;
+        private TerrainClimateData[] climateSamples;
         private Image[] viewportLines;
+        private RectTransform[] modeButtonRects;
+        private Image[] modeButtonImages;
+        private BiomeDebugView currentView;
         private bool isDraggingMap;
 
         private IEnumerator Start()
@@ -54,11 +58,12 @@ namespace TerraIncognita.UI
 
             CreateInterface();
             yield return CacheMapSamples();
-            UpdateMapTexture();
+            SetDebugView(terrainWorld.CurrentBiomeDebugView);
         }
 
         private void Update()
         {
+            HandleDebugViewPointerInput();
             UpdateCameraViewport();
         }
 
@@ -98,7 +103,9 @@ namespace TerraIncognita.UI
 
         private void CreateInterface()
         {
-            float mapWidth = mapHeight * MapAspectRatio;
+            float mapWorldHeight = terrainWorld.PlanetNorthSouthSpan;
+            float mapWidth = mapHeight *
+                             terrainWorld.WorldWidth / mapWorldHeight;
             RectTransform panel = CreateRectTransform(
                 "Terrain Minimap Panel",
                 transform,
@@ -106,7 +113,7 @@ namespace TerraIncognita.UI
                 new Vector2(1f, 0f),
                 new Vector2(1f, 0f),
                 new Vector2(-16f, 16f),
-                new Vector2(mapWidth + 32f, mapHeight + 48f));
+                new Vector2(mapWidth + 32f, mapHeight + 72f));
             Image panelImage = panel.gameObject.AddComponent<Image>();
             panelImage.color = new Color(0.035f, 0.05f, 0.065f, 0.94f);
             panelImage.raycastTarget = true;
@@ -125,13 +132,43 @@ namespace TerraIncognita.UI
                 new Vector2(0f, -10f),
                 new Vector2(mapWidth, 18f));
 
+            RectTransform modes = CreateRectTransform(
+                "Biome Debug View Buttons",
+                panel,
+                new Vector2(0.5f, 1f),
+                new Vector2(0.5f, 1f),
+                new Vector2(0.5f, 1f),
+                new Vector2(0f, -24f),
+                new Vector2(mapWidth, 22f));
+            BiomeDebugView[] views =
+            {
+                BiomeDebugView.Natural,
+                BiomeDebugView.Latitude,
+                BiomeDebugView.Temperature,
+                BiomeDebugView.Humidity,
+                BiomeDebugView.Biome
+            };
+            string[] labels = { "BASE", "LAT", "TEMP", "HUM", "BIO" };
+            modeButtonRects = new RectTransform[views.Length];
+            modeButtonImages = new Image[views.Length];
+            for (int i = 0; i < views.Length; i++)
+            {
+                modeButtonImages[i] = CreateModeButton(
+                    modes,
+                    labels[i],
+                    views[i],
+                    i,
+                    views.Length,
+                    out modeButtonRects[i]);
+            }
+
             mapRect = CreateRectTransform(
                 "World Minimap",
                 panel,
                 new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f),
                 new Vector2(0.5f, 1f),
-                new Vector2(0f, -24f),
+                new Vector2(0f, -48f),
                 new Vector2(mapWidth, mapHeight));
             mapImage = mapRect.gameObject.AddComponent<RawImage>();
             mapImage.color = Color.white;
@@ -159,11 +196,52 @@ namespace TerraIncognita.UI
             }
         }
 
+        private Image CreateModeButton(
+            RectTransform parent,
+            string label,
+            BiomeDebugView view,
+            int index,
+            int count,
+            out RectTransform buttonRect)
+        {
+            float buttonWidth = parent.sizeDelta.x / count;
+            buttonRect = CreateRectTransform(
+                $"View {label}",
+                parent,
+                new Vector2(0f, 0f),
+                new Vector2(0f, 1f),
+                new Vector2(0f, 0.5f),
+                new Vector2(index * buttonWidth, 0f),
+                new Vector2(buttonWidth - 2f, 0f));
+            Image buttonImage = buttonRect.gameObject.AddComponent<Image>();
+            buttonImage.color = new Color(0.14f, 0.19f, 0.23f, 1f);
+            Button button = buttonRect.gameObject.AddComponent<Button>();
+            button.targetGraphic = buttonImage;
+            button.onClick.AddListener(() => SetDebugView(view));
+
+            Text buttonText = CreateText(
+                $"Label {label}",
+                buttonRect,
+                label,
+                9,
+                TextAnchor.MiddleCenter);
+            buttonText.color = Color.white;
+            SetAnchoredRect(
+                buttonText.rectTransform,
+                Vector2.zero,
+                Vector2.one,
+                new Vector2(0.5f, 0.5f),
+                Vector2.zero,
+                Vector2.zero);
+            return buttonImage;
+        }
+
         private IEnumerator CacheMapSamples()
         {
             int sampleCount = TextureWidth * TextureHeight;
             heightSamples = new float[sampleCount];
             oceanSamples = new bool[sampleCount];
+            climateSamples = new TerrainClimateData[sampleCount];
 
             mapTexture = new Texture2D(
                 TextureWidth,
@@ -175,7 +253,7 @@ namespace TerraIncognita.UI
             mapTexture.wrapMode = TextureWrapMode.Clamp;
             mapImage.texture = mapTexture;
 
-            float mapWorldHeight = terrainWorld.WorldWidth / MapAspectRatio;
+            float mapWorldHeight = terrainWorld.PlanetNorthSouthSpan;
             float halfWidth = terrainWorld.WorldWidth * 0.5f;
             float halfHeight = mapWorldHeight * 0.5f;
             int samplesSinceYield = 0;
@@ -190,6 +268,8 @@ namespace TerraIncognita.UI
                     int index = y * TextureWidth + x;
                     heightSamples[index] = terrainWorld.GetHeight(worldX, worldZ);
                     oceanSamples[index] = terrainWorld.IsOcean(worldX, worldZ);
+                    climateSamples[index] =
+                        terrainWorld.GetClimateData(worldX, worldZ);
 
                     samplesSinceYield++;
                     if (samplesSinceYield >= SamplesPerFrame)
@@ -201,19 +281,55 @@ namespace TerraIncognita.UI
             }
         }
 
+        private void SetDebugView(BiomeDebugView view)
+        {
+            currentView = view;
+            terrainWorld.SetBiomeDebugView(view);
+            UpdateMapTexture();
+            UpdateModeButtonColors();
+        }
+
         private void UpdateMapTexture()
         {
-            if (mapTexture == null || heightSamples == null)
+            if (mapTexture == null || heightSamples == null ||
+                climateSamples == null)
                 return;
 
             Color[] pixels = new Color[heightSamples.Length];
             for (int i = 0; i < pixels.Length; i++)
-                pixels[i] = GetMapColor(i);
+                pixels[i] = GetMapColor(i, currentView);
             mapTexture.SetPixels(pixels);
             mapTexture.Apply(false, false);
         }
 
-        private Color GetMapColor(int index)
+        private Color GetMapColor(int index, BiomeDebugView view)
+        {
+            TerrainClimateData climate = climateSamples[index];
+            switch (view)
+            {
+                case BiomeDebugView.Latitude:
+                    return Color.Lerp(
+                        new Color(0.92f, 0.34f, 0.16f),
+                        new Color(0.12f, 0.32f, 0.82f),
+                        Mathf.Abs(climate.Latitude));
+                case BiomeDebugView.Temperature:
+                    return Color.Lerp(
+                        new Color(0.12f, 0.28f, 0.82f),
+                        new Color(0.92f, 0.27f, 0.12f),
+                        climate.Temperature);
+                case BiomeDebugView.Humidity:
+                    return Color.Lerp(
+                        new Color(0.68f, 0.48f, 0.24f),
+                        new Color(0.12f, 0.68f, 0.36f),
+                        climate.Humidity);
+                case BiomeDebugView.Biome:
+                    return climate.BiomeColor;
+                default:
+                    return GetNaturalMapColor(index);
+            }
+        }
+
+        private Color GetNaturalMapColor(int index)
         {
             float height = heightSamples[index];
             float seaLevel = terrainWorld.SeaLevel;
@@ -242,6 +358,43 @@ namespace TerraIncognita.UI
             return Color.Lerp(land, mountain, Mathf.Clamp01((elevation - 0.35f) * 1.5f));
         }
 
+        private void UpdateModeButtonColors()
+        {
+            if (modeButtonImages == null)
+                return;
+
+            for (int i = 0; i < modeButtonImages.Length; i++)
+            {
+                modeButtonImages[i].color = (int)currentView == i
+                    ? new Color(0.28f, 0.42f, 0.47f, 1f)
+                    : new Color(0.14f, 0.19f, 0.23f, 1f);
+            }
+        }
+
+        private void HandleDebugViewPointerInput()
+        {
+            if (modeButtonRects == null || Mouse.current == null ||
+                !Mouse.current.leftButton.wasPressedThisFrame)
+            {
+                return;
+            }
+
+            Vector2 pointerPosition = Mouse.current.position.ReadValue();
+            for (int i = 0; i < modeButtonRects.Length; i++)
+            {
+                if (!RectTransformUtility.RectangleContainsScreenPoint(
+                        modeButtonRects[i],
+                        pointerPosition,
+                        null))
+                {
+                    continue;
+                }
+
+                SetDebugView((BiomeDebugView)i);
+                return;
+            }
+        }
+
         private void MoveCameraToPointer(PointerEventData eventData)
         {
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(
@@ -258,7 +411,7 @@ namespace TerraIncognita.UI
             float normalizedZ = Mathf.Clamp01((localPosition.y - rect.yMin) / rect.height);
             float worldX = (normalizedX - 0.5f) * terrainWorld.WorldWidth;
             float worldZ = (normalizedZ - 0.5f) *
-                           (terrainWorld.WorldWidth / MapAspectRatio);
+                           terrainWorld.PlanetNorthSouthSpan;
             cameraController.MoveFocusToWorldPosition(worldX, worldZ);
         }
 
@@ -313,7 +466,7 @@ namespace TerraIncognita.UI
 
         private Vector2 WorldToMap(float worldX, float worldZ)
         {
-            float mapWorldHeight = terrainWorld.WorldWidth / MapAspectRatio;
+            float mapWorldHeight = terrainWorld.PlanetNorthSouthSpan;
             return new Vector2(
                 (worldX + terrainWorld.WorldWidth * 0.5f) / terrainWorld.WorldWidth,
                 (worldZ + mapWorldHeight * 0.5f) / mapWorldHeight);
