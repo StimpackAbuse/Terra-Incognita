@@ -283,6 +283,9 @@ namespace TerraIncognita.World
     public sealed class PeriodicTerrainClimate
     {
         private const float OceanTemperatureModifier = 0.035f;
+        private const float AlpineElevationPreferenceStart = 14f;
+        private const float AlpineElevationPreferenceEnd = 24f;
+        private const float AlpineElevationSuitabilityBonus = 1.5f;
 
         private readonly PeriodicTerrainNoise temperatureNoise;
         private readonly PeriodicTerrainNoise humidityNoise;
@@ -498,6 +501,15 @@ namespace TerraIncognita.World
                     continue;
 
                 float suitability = profile.GetSuitability(climate, elevationAboveSea);
+                if (profile.Type == BiomeType.Alpine)
+                {
+                    float highlandInfluence = Mathf.InverseLerp(
+                        AlpineElevationPreferenceStart,
+                        AlpineElevationPreferenceEnd,
+                        elevationAboveSea);
+                    suitability -= highlandInfluence * AlpineElevationSuitabilityBonus;
+                }
+
                 if (suitability < bestSuitability)
                 {
                     bestSuitability = suitability;
