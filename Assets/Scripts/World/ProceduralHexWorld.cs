@@ -59,6 +59,15 @@ namespace TerraIncognita.World
     public sealed class ProceduralHexWorld : MonoBehaviour
     {
         private static readonly int WorldWidthProperty = Shader.PropertyToID("_WorldWidth");
+        private const float MinimumHemisphereLandShare = 0.3f;
+        private const float MaximumHemisphereLandScoreBias = 0.8f;
+        private const int InitialRiverSourceSpacing = 6;
+        private const int MinimumRiverSourceSpacing = 2;
+        private const int MinimumRiverPathSpacing = 2;
+        private const int ContinentsInitialRiverSourceSpacing = 8;
+        private const int ContinentsMinimumRiverSourceSpacing = 4;
+        private const int ContinentsMinimumRiverPathSpacing = 3;
+        private const int NarrowConnectionMaximumDistanceToWater = 3;
 
         [Header("Map")]
         [SerializeField] private ProceduralHexMapSize mapSize = ProceduralHexMapSize.Standard;
@@ -93,6 +102,8 @@ namespace TerraIncognita.World
         private int lakeTileCount;
         private int marineResourceCount;
         private int riverCount;
+        private float northernLandScoreBias;
+        private float southernLandScoreBias;
         private Vector3[] startPositions = Array.Empty<Vector3>();
 
         public float WorldWidth => mapWidth > 0
@@ -140,12 +151,24 @@ namespace TerraIncognita.World
             PlaceStartingLocations();
             BuildVisuals();
 
+            string hemisphereLandSummary = string.Empty;
+            if (IsHemisphereBalancedMap())
+            {
+                GetHemisphereLandCounts(out int northernLandTiles, out int southernLandTiles);
+                int totalHemisphereLandTiles = northernLandTiles + southernLandTiles;
+                hemisphereLandSummary = totalHemisphereLandTiles == 0
+                    ? " Hemisphere land share unavailable."
+                    : $" Hemisphere land share: north " +
+                      $"{northernLandTiles / (float)totalHemisphereLandTiles:P1}, south " +
+                      $"{southernLandTiles / (float)totalHemisphereLandTiles:P1}.";
+            }
+
             Debug.Log(
                 $"[ProceduralHexWorld] Generated {mapWidth}x{mapHeight} {mapType} map " +
                 $"(seed {seed}): {landTileCount} land tiles, {desertTileCount} desert tiles, " +
                 $"{lakeTileCount} lakes, {marineResourceCount} marine resources, " +
                 $"{riverCount} rivers, " +
-                $"{startPositions.Length} starting locations.",
+                $"{startPositions.Length} starting locations.{hemisphereLandSummary}",
                 this);
         }
 
@@ -214,6 +237,156 @@ namespace TerraIncognita.World
 
         private void GenerateLandAndTerrain()
         {
+            northernLandScoreBias = 0f;
+            southernLandScoreBias = 0f;
+            if (IsHemisphereBalancedMap())
+            {
+                GenerateHemisphereBalancedLand();
+            }
+            else
+            {
+                GenerateLandTerrainGrid();
+                SeparateNarrowContinentConnections();
+            }
+
+            CalculateTileLandCoverage();
+
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    if (tile.IsLand)
+                        continue;
+
+                    tile.Terrain = HasAdjacentLand(column, row)
+                        ? ProceduralHexTerrain.Coast
+                        : ProceduralHexTerrain.DeepOcean;
+                }
+            }
+
+            MarkInlandLakes();
+        }
+
+        private void GenerateHemisphereBalancedLand()
+        {
+            GenerateLandCandidate(0f, false, false);
+            if (HasHemisphereLandShare(
+                    MinimumHemisphereLandShare,
+                    out bool northernDeficient))
+            {
+                return;
+            }
+
+            GenerateLandCandidate(
+                MaximumHemisphereLandScoreBias,
+                northernDeficient,
+                false);
+            if (!HasHemisphereLandShare(
+                    MinimumHemisphereLandShare,
+                    out _))
+            {
+                GenerateLandCandidate(
+                    MaximumHemisphereLandScoreBias,
+                    true,
+                    true);
+                if (!HasHemisphereLandShare(
+                        MinimumHemisphereLandShare,
+                        out _))
+                {
+                    Debug.LogWarning(
+                        "[ProceduralHexWorld] Could not meet the minimum land share " +
+                        "in both hemispheres.",
+                        this);
+                }
+                return;
+            }
+
+            float lowBias = 0f;
+            float highBias = MaximumHemisphereLandScoreBias;
+            for (int iteration = 0; iteration < 16; iteration++)
+            {
+                float bias = (lowBias + highBias) * 0.5f;
+                GenerateLandCandidate(bias, northernDeficient, false);
+                if (HasHemisphereLandShare(
+                        MinimumHemisphereLandShare,
+                        out _))
+                    highBias = bias;
+                else
+                    lowBias = bias;
+            }
+
+            GenerateLandCandidate(highBias, northernDeficient, false);
+        }
+
+        private void GenerateLandCandidate(
+            float scoreBias,
+            bool northernDeficient,
+            bool balanceBothHemispheres)
+        {
+            northernLandScoreBias = balanceBothHemispheres || northernDeficient
+                ? scoreBias
+                : 0f;
+            southernLandScoreBias = balanceBothHemispheres || !northernDeficient
+                ? scoreBias
+                : 0f;
+            forcedOceanTiles = null;
+            GenerateLandTerrainGrid();
+            SeparateNarrowContinentConnections();
+        }
+
+        private bool HasHemisphereLandShare(
+            float minimumShare,
+            out bool northernDeficient)
+        {
+            GetHemisphereLandCounts(
+                out int northernLandTiles,
+                out int southernLandTiles);
+            int totalLandTiles = northernLandTiles + southernLandTiles;
+            if (totalLandTiles == 0)
+            {
+                northernDeficient = true;
+                return false;
+            }
+
+            northernDeficient =
+                northernLandTiles / (float)totalLandTiles < minimumShare;
+            bool southernDeficient =
+                southernLandTiles / (float)totalLandTiles < minimumShare;
+            return !northernDeficient && !southernDeficient;
+        }
+
+        private void GetHemisphereLandCounts(
+            out int northernLandTiles,
+            out int southernLandTiles)
+        {
+            northernLandTiles = 0;
+            southernLandTiles = 0;
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    if (!tiles[column, row].IsLand)
+                        continue;
+
+                    if (row >= mapHeight / 2)
+                        northernLandTiles++;
+                    else
+                        southernLandTiles++;
+                }
+            }
+        }
+
+        private bool IsHemisphereBalancedMap()
+        {
+            return mapType == ProceduralHexMapType.Continents ||
+                   mapType == ProceduralHexMapType.Archipelago;
+        }
+
+        private void GenerateLandTerrainGrid()
+        {
+            landTileCount = 0;
+            desertTileCount = 0;
             for (int row = 0; row < mapHeight; row++)
             {
                 for (int column = 0; column < mapWidth; column++)
@@ -242,25 +415,6 @@ namespace TerraIncognita.World
                         desertTileCount++;
                 }
             }
-
-            SeparateNarrowContinentConnections();
-            CalculateTileLandCoverage();
-
-            for (int row = 0; row < mapHeight; row++)
-            {
-                for (int column = 0; column < mapWidth; column++)
-                {
-                    HexTile tile = tiles[column, row];
-                    if (tile.IsLand)
-                        continue;
-
-                    tile.Terrain = HasAdjacentLand(column, row)
-                        ? ProceduralHexTerrain.Coast
-                        : ProceduralHexTerrain.DeepOcean;
-                }
-            }
-
-            MarkInlandLakes();
         }
 
         private void CalculateTileLandCoverage()
@@ -329,7 +483,7 @@ namespace TerraIncognita.World
                 for (int column = 0; column < mapWidth; column++)
                 {
                     if (!tiles[column, row].IsLand ||
-                        distanceToWater[column, row] <= 2 ||
+                        distanceToWater[column, row] <= NarrowConnectionMaximumDistanceToWater ||
                         visited[column, row])
                     {
                         continue;
@@ -347,7 +501,8 @@ namespace TerraIncognita.World
                         {
                             Vector2Int neighbor = neighbors[i];
                             if (!tiles[neighbor.x, neighbor.y].IsLand ||
-                                distanceToWater[neighbor.x, neighbor.y] <= 2 ||
+                                distanceToWater[neighbor.x, neighbor.y] <=
+                                NarrowConnectionMaximumDistanceToWater ||
                                 visited[neighbor.x, neighbor.y])
                             {
                                 continue;
@@ -417,8 +572,10 @@ namespace TerraIncognita.World
                         if (!tiles[neighbor.x, neighbor.y].IsLand ||
                             labels[neighbor.x, neighbor.y] < 0 ||
                             labels[neighbor.x, neighbor.y] == labels[column, row] ||
-                            distanceToWater[column, row] > 2 ||
-                            distanceToWater[neighbor.x, neighbor.y] > 2)
+                            distanceToWater[column, row] >
+                            NarrowConnectionMaximumDistanceToWater ||
+                            distanceToWater[neighbor.x, neighbor.y] >
+                            NarrowConnectionMaximumDistanceToWater)
                         {
                             continue;
                         }
@@ -440,7 +597,29 @@ namespace TerraIncognita.World
             if (cutTileCount == 0)
                 return;
 
-            forcedOceanTiles = cutTiles;
+            bool[,] expandedCutTiles = (bool[,])cutTiles.Clone();
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    if (!cutTiles[column, row])
+                        continue;
+
+                    List<Vector2Int> neighbors = GetNeighbors(column, row);
+                    for (int i = 0; i < neighbors.Count; i++)
+                    {
+                        Vector2Int neighbor = neighbors[i];
+                        if (tiles[neighbor.x, neighbor.y].IsLand &&
+                            distanceToWater[neighbor.x, neighbor.y] <=
+                            NarrowConnectionMaximumDistanceToWater + 1)
+                        {
+                            expandedCutTiles[neighbor.x, neighbor.y] = true;
+                        }
+                    }
+                }
+            }
+
+            forcedOceanTiles = expandedCutTiles;
             landTileCount = 0;
             desertTileCount = 0;
             for (int row = 0; row < mapHeight; row++)
@@ -448,7 +627,7 @@ namespace TerraIncognita.World
                 for (int column = 0; column < mapWidth; column++)
                 {
                     HexTile tile = tiles[column, row];
-                    if (cutTiles[column, row])
+                    if (expandedCutTiles[column, row])
                     {
                         tile.IsLand = false;
                         tile.Elevation = -0.18f;
@@ -540,6 +719,17 @@ namespace TerraIncognita.World
             float ridge = Noise01(ridgeNoise, worldX, worldZ);
             float threshold = GetLandThreshold();
             float score = GetLandScore(nx, ny, broad, detail, coast);
+            if (IsHemisphereBalancedMap())
+            {
+                float northernWeight = Mathf.SmoothStep(
+                    0f,
+                    1f,
+                    Mathf.InverseLerp(0.45f, 0.55f, ny));
+                score += Mathf.Lerp(
+                    southernLandScoreBias,
+                    northernLandScoreBias,
+                    northernWeight);
+            }
             float forcedOceanBlend = GetForcedOceanBlend(worldX, worldZ);
             score = Mathf.Lerp(score, threshold - 0.16f, forcedOceanBlend);
             float landBlend = Mathf.SmoothStep(
@@ -599,21 +789,38 @@ namespace TerraIncognita.World
                 Mathf.Repeat(worldX + worldWidth * 0.5f, worldWidth) -
                 worldWidth * 0.5f;
             float centerX = wrappedWorldX + worldWidth * 0.5f;
-            float columnOffset = row % 2 == 0 ? 0f : 0.5f;
-            int column = Mathf.RoundToInt(
-                centerX / (Mathf.Sqrt(3f) * tileRadius) - columnOffset);
-            column = (column % mapWidth + mapWidth) % mapWidth;
-            if (!forcedOceanTiles[column, row])
-                return 0f;
+            float blend = 0f;
+            for (int candidateRow = Mathf.Max(0, row - 1);
+                 candidateRow <= Mathf.Min(mapHeight - 1, row + 1);
+                 candidateRow++)
+            {
+                float columnOffset = candidateRow % 2 == 0 ? 0f : 0.5f;
+                int nearestColumn = Mathf.RoundToInt(
+                    centerX / (Mathf.Sqrt(3f) * tileRadius) - columnOffset);
+                for (int columnOffsetIndex = -1;
+                     columnOffsetIndex <= 1;
+                     columnOffsetIndex++)
+                {
+                    int column = nearestColumn + columnOffsetIndex;
+                    column = (column % mapWidth + mapWidth) % mapWidth;
+                    if (!forcedOceanTiles[column, candidateRow])
+                        continue;
 
-            Vector3 tileCenter = GetTileCenter(column, row, 0f);
-            float dx = Mathf.Abs(wrappedWorldX - tileCenter.x);
-            dx = Mathf.Min(dx, worldWidth - dx);
-            float dz = Mathf.Abs(worldZ - tileCenter.z);
-            float hexDistance = Mathf.Max(
-                dx / (Mathf.Sqrt(3f) * tileRadius * 0.5f),
-                (dx + Mathf.Sqrt(3f) * dz) / (Mathf.Sqrt(3f) * tileRadius));
-            return 1f - Mathf.SmoothStep(0.78f, 1f, hexDistance);
+                    Vector3 tileCenter = GetTileCenter(column, candidateRow, 0f);
+                    float dx = Mathf.Abs(wrappedWorldX - tileCenter.x);
+                    dx = Mathf.Min(dx, worldWidth - dx);
+                    float dz = Mathf.Abs(worldZ - tileCenter.z);
+                    float hexDistance = Mathf.Max(
+                        dx / (Mathf.Sqrt(3f) * tileRadius * 0.5f),
+                        (dx + Mathf.Sqrt(3f) * dz) /
+                        (Mathf.Sqrt(3f) * tileRadius));
+                    blend = Mathf.Max(
+                        blend,
+                        1f - Mathf.SmoothStep(1f, 1.3f, hexDistance));
+                }
+            }
+
+            return blend;
         }
 
         private float GetLandScore(float nx, float ny, float broad, float detail, float coast)
@@ -751,7 +958,12 @@ namespace TerraIncognita.World
 
             float minimumSourceElevation = mapType == ProceduralHexMapType.Archipelago
                 ? 0.3f
-                : 0.55f;
+                : mapType == ProceduralHexMapType.Continents
+                    ? 0.4f
+                    : 0.55f;
+            int minimumSourceWaterDistance = mapType == ProceduralHexMapType.Continents
+                ? 2
+                : 0;
             var sources = new List<Vector2Int>();
             for (int row = 0; row < mapHeight; row++)
             {
@@ -759,6 +971,7 @@ namespace TerraIncognita.World
                 {
                     HexTile tile = tiles[column, row];
                     if (tile.IsFullyLand && tile.Elevation > minimumSourceElevation &&
+                        distanceToWater[column, row] >= minimumSourceWaterDistance &&
                         tile.Terrain != ProceduralHexTerrain.Mountain)
                     {
                         sources.Add(new Vector2Int(column, row));
@@ -771,9 +984,36 @@ namespace TerraIncognita.World
                 2,
                 Mathf.CeilToInt(landTileCount / 150f * 2f));
             var selectedSources = new List<Vector2Int>(targetRiverCount);
+            int[,] distanceToExistingRivers = null;
+            bool isContinents = mapType == ProceduralHexMapType.Continents;
+            int initialSourceSpacing = isContinents
+                ? ContinentsInitialRiverSourceSpacing
+                : InitialRiverSourceSpacing;
+            int minimumSourceSpacingLimit = isContinents
+                ? ContinentsMinimumRiverSourceSpacing
+                : MinimumRiverSourceSpacing;
+            int minimumRiverPathSpacing = isContinents
+                ? ContinentsMinimumRiverPathSpacing
+                : MinimumRiverPathSpacing;
+            int minimumSourceSpacing = initialSourceSpacing;
             while (sources.Count > 0 && riverCount < targetRiverCount)
             {
-                int sourceIndex = GetMostDistantRiverSource(sources, selectedSources);
+                int sourceIndex = GetMostDistantRiverSource(
+                    sources,
+                    selectedSources,
+                    out int nearestSourceDistance);
+                if (selectedSources.Count > 0 &&
+                    nearestSourceDistance < minimumSourceSpacing)
+                {
+                    if (minimumSourceSpacing > minimumSourceSpacingLimit)
+                    {
+                        minimumSourceSpacing--;
+                        continue;
+                    }
+
+                    break;
+                }
+
                 Vector2Int current = sources[sourceIndex];
                 sources.RemoveAt(sourceIndex);
                 if (tiles[current.x, current.y].HasRiver)
@@ -782,6 +1022,15 @@ namespace TerraIncognita.World
                 List<Vector2Int> path = FindRiverPathToWater(current, distanceToWater);
                 if (path.Count < 2)
                     continue;
+
+                if (distanceToExistingRivers != null &&
+                    IsRiverPathTooClose(
+                        path,
+                        distanceToExistingRivers,
+                        minimumRiverPathSpacing))
+                {
+                    continue;
+                }
 
                 bool joinsExistingRiver = false;
                 for (int pathIndex = 1; pathIndex < path.Count - 1; pathIndex++)
@@ -824,22 +1073,88 @@ namespace TerraIncognita.World
                 {
                     riverCount++;
                     selectedSources.Add(current);
+                    distanceToExistingRivers = CalculateDistanceToExistingRivers();
                 }
             }
         }
 
+        private bool IsRiverPathTooClose(
+            IList<Vector2Int> path,
+            int[,] distanceToExistingRivers,
+            int minimumRiverPathSpacing)
+        {
+            for (int pathIndex = 0; pathIndex < path.Count - 1; pathIndex++)
+            {
+                Vector2Int position = path[pathIndex];
+                if (!tiles[position.x, position.y].IsLand)
+                    continue;
+
+                if (distanceToExistingRivers[position.x, position.y] <
+                    minimumRiverPathSpacing)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private int[,] CalculateDistanceToExistingRivers()
+        {
+            var distances = new int[mapWidth, mapHeight];
+            var frontier = new Queue<Vector2Int>();
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    if (tiles[column, row].IsLand && tiles[column, row].HasRiver)
+                    {
+                        distances[column, row] = 0;
+                        frontier.Enqueue(new Vector2Int(column, row));
+                    }
+                    else
+                    {
+                        distances[column, row] = int.MaxValue;
+                    }
+                }
+            }
+
+            while (frontier.Count > 0)
+            {
+                Vector2Int current = frontier.Dequeue();
+                int nextDistance = distances[current.x, current.y] + 1;
+                List<Vector2Int> neighbors = GetNeighbors(current.x, current.y);
+                for (int i = 0; i < neighbors.Count; i++)
+                {
+                    Vector2Int neighbor = neighbors[i];
+                    if (!tiles[neighbor.x, neighbor.y].IsLand ||
+                        distances[neighbor.x, neighbor.y] != int.MaxValue)
+                    {
+                        continue;
+                    }
+
+                    distances[neighbor.x, neighbor.y] = nextDistance;
+                    frontier.Enqueue(neighbor);
+                }
+            }
+
+            return distances;
+        }
+
         private int GetMostDistantRiverSource(
             List<Vector2Int> sources,
-            List<Vector2Int> selectedSources)
+            List<Vector2Int> selectedSources,
+            out int nearestSourceDistance)
         {
+            nearestSourceDistance = int.MaxValue;
             if (selectedSources.Count == 0)
                 return 0;
 
             int bestIndex = 0;
-            float greatestMinimumDistance = -1f;
+            int greatestMinimumDistance = -1;
             for (int sourceIndex = 0; sourceIndex < sources.Count; sourceIndex++)
             {
-                float nearestRiverSource = float.MaxValue;
+                int nearestRiverSource = int.MaxValue;
                 for (int selectedIndex = 0;
                      selectedIndex < selectedSources.Count;
                      selectedIndex++)
@@ -858,6 +1173,7 @@ namespace TerraIncognita.World
                 bestIndex = sourceIndex;
             }
 
+            nearestSourceDistance = greatestMinimumDistance;
             return bestIndex;
         }
 
@@ -2168,12 +2484,23 @@ namespace TerraIncognita.World
             return neighbors;
         }
 
-        private float GetWrappedCellDistance(Vector2Int first, Vector2Int second)
+        private int GetWrappedCellDistance(Vector2Int first, Vector2Int second)
         {
-            int deltaX = Mathf.Abs(first.x - second.x);
-            deltaX = Mathf.Min(deltaX, mapWidth - deltaX);
-            int deltaY = Mathf.Abs(first.y - second.y);
-            return Mathf.Sqrt(deltaX * deltaX + deltaY * deltaY);
+            int firstQ = first.x - (first.y - (first.y & 1)) / 2;
+            int secondQ = second.x - (second.y - (second.y & 1)) / 2;
+            int deltaQ = firstQ - secondQ;
+            int deltaR = first.y - second.y;
+            int minimumDistance = int.MaxValue;
+            for (int wrapOffset = -1; wrapOffset <= 1; wrapOffset++)
+            {
+                int wrappedDeltaQ = deltaQ + wrapOffset * mapWidth;
+                int distance = Mathf.Max(
+                    Mathf.Max(Mathf.Abs(wrappedDeltaQ), Mathf.Abs(deltaR)),
+                    Mathf.Abs(wrappedDeltaQ + deltaR));
+                minimumDistance = Mathf.Min(minimumDistance, distance);
+            }
+
+            return minimumDistance;
         }
 
         private bool IsInsideMap(int column, int row)
