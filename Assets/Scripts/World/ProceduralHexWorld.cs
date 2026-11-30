@@ -1203,8 +1203,8 @@ namespace TerraIncognita.World
                             0.32f);
                     }
 
-                    if (tile.HasRiver)
-                        AddRiverGeometry(riverBuilder, column, row, center, top);
+                    if (tile.HasRiver && !tile.HasRiverPrevious)
+                        AddRiverGeometry(riverBuilder, column, row);
 
                     if (tile.IsStartingLocation)
                     {
@@ -1554,142 +1554,476 @@ namespace TerraIncognita.World
         private void AddRiverGeometry(
             HexMeshBuilder builder,
             int column,
-            int row,
-            Vector3 center,
-            float top)
-        {
-            HexTile tile = tiles[column, row];
-            if (!tile.HasRiverNext)
-                return;
-
-            Vector2Int current = new Vector2Int(column, row);
-            Vector2Int next = tile.RiverNext;
-            Vector3 endBoundary = GetRiverEdgeMidpoint(current, next);
-            var points = new List<Vector3>(12);
-            if (tile.HasRiverPrevious)
-            {
-                Vector3 startBoundary = GetRiverEdgeMidpoint(current, tile.RiverPrevious);
-                AddRiverBoundaryRoute(points, current, center, startBoundary, endBoundary);
-            }
-            else
-            {
-                AddRiverSourceRoute(points, center, endBoundary, top, column, row);
-            }
-
-            if (!tiles[next.x, next.y].IsLand)
-            {
-                Vector3 waterCenter = GetWrappedTileCenter(next, center);
-                Vector3 riverMouth = Vector3.Lerp(endBoundary, waterCenter, 0.75f);
-                riverMouth.y = 0.035f;
-                points.Add(riverMouth);
-            }
-
-            for (int i = 0; i < points.Count - 1; i++)
-                builder.AddRibbon(points[i], points[i + 1], tileRadius * 0.075f);
-        }
-
-        private void AddRiverSourceRoute(
-            List<Vector3> points,
-            Vector3 center,
-            Vector3 endBoundary,
-            float top,
-            int column,
             int row)
         {
-            Vector3 direction = endBoundary - center;
-            direction.y = 0f;
-            Vector3 side = Vector3.Cross(direction.normalized, Vector3.up);
-            float bendDirection = ((column + row + seed) & 1) == 0 ? 1f : -1f;
-            Vector3 control = Vector3.Lerp(center, endBoundary, 0.5f) +
-                              side * (tileRadius * 0.14f * bendDirection);
-            points.Add(center + Vector3.up * (top + 0.035f));
-            for (int segment = 1; segment <= 4; segment++)
+            var landPath = new List<Vector3>();
+            Vector2Int current = new Vector2Int(column, row);
+            Vector3 currentCenter = GetTileCenter(column, row, 0f);
+            landPath.Add(GetRiverSurfacePoint(currentCenter));
+            Vector3 riverMouth = Vector3.zero;
+            bool reachesWater = false;
+            for (int pathIndex = 0; pathIndex < mapWidth * mapHeight; pathIndex++)
             {
-                float t = segment / 4f;
-                float inverseT = 1f - t;
-                Vector3 point = inverseT * inverseT * center +
-                                2f * inverseT * t * control +
-                                t * t * endBoundary;
-                points.Add(GetRiverSurfacePoint(point));
-            }
-        }
+                HexTile tile = tiles[current.x, current.y];
+                if (!tile.HasRiverNext)
+                    break;
 
-        private void AddRiverBoundaryRoute(
-            List<Vector3> points,
-            Vector2Int tilePosition,
-            Vector3 center,
-            Vector3 startBoundary,
-            Vector3 endBoundary)
-        {
-            int currentSide = GetRiverEdgeIndex(center, startBoundary);
-            int endSide = GetRiverEdgeIndex(center, endBoundary);
-            int forwardSteps = (endSide - currentSide + 6) % 6;
-            int backwardSteps = (currentSide - endSide + 6) % 6;
-            int direction = forwardSteps < backwardSteps ? 1 :
-                backwardSteps < forwardSteps ? -1 :
-                ((tilePosition.x + tilePosition.y + seed) & 1) == 0 ? 1 : -1;
-            points.Add(GetRiverSurfacePoint(startBoundary));
-
-            int steps = Mathf.Min(forwardSteps, backwardSteps);
-            for (int i = 0; i < steps; i++)
-            {
-                float vertexAngle = Mathf.Deg2Rad *
-                                    (currentSide * 60f + (direction > 0 ? 30f : -30f));
-                Vector3 vertex = center + new Vector3(
-                    Mathf.Cos(vertexAngle) * tileRadius,
-                    0f,
-                    Mathf.Sin(vertexAngle) * tileRadius);
-                int nextSide = (currentSide + direction + 6) % 6;
-                Vector3 nextBoundary = nextSide == endSide
-                    ? endBoundary
-                    : GetRiverHexEdgePoint(center, nextSide);
-                Vector3 curveStart = Vector3.Lerp(startBoundary, vertex, 0.72f);
-                Vector3 curveEnd = Vector3.Lerp(vertex, nextBoundary, 0.28f);
-                points.Add(GetRiverSurfacePoint(curveStart));
-                for (int curveStep = 1; curveStep <= 4; curveStep++)
+                Vector2Int next = tile.RiverNext;
+                Vector3 nextCenter = GetWrappedTileCenter(next, currentCenter);
+                if (tiles[next.x, next.y].IsFullyWater)
                 {
-                    float t = curveStep / 4f;
-                    float inverseT = 1f - t;
-                    Vector3 curvePoint = inverseT * inverseT * curveStart +
-                                         2f * inverseT * t * vertex +
-                                         t * t * curveEnd;
-                    points.Add(GetRiverSurfacePoint(curvePoint));
+                    Vector3 flowDirection = (nextCenter - currentCenter).normalized;
+                    riverMouth = nextCenter + flowDirection * (tileRadius * 0.45f);
+                    riverMouth.y = 0.035f;
+                    reachesWater = true;
+                    break;
                 }
 
-                currentSide = nextSide;
-                startBoundary = nextBoundary;
+                landPath.Add(GetRiverSurfacePoint(nextCenter));
+                current = next;
+                currentCenter = nextCenter;
             }
-            points.Add(GetRiverSurfacePoint(endBoundary));
+
+            if (landPath.Count > 0)
+            {
+                float riverHalfWidth = tileRadius * 0.075f;
+                if (reachesWater)
+                    landPath.Add(riverMouth);
+
+                List<Vector3> riverPoints = BuildRiverArcPath(
+                    landPath,
+                    column,
+                    row,
+                    riverHalfWidth,
+                    reachesWater);
+                List<Vector3> smoothedRiverPoints = SmoothRiverPath(
+                    riverPoints,
+                    riverHalfWidth,
+                    reachesWater);
+                List<Vector3> coastClippedRiverPoints = ClipRiverAtCoast(
+                    smoothedRiverPoints,
+                    riverHalfWidth);
+
+                if (coastClippedRiverPoints.Count >= 2)
+                    builder.AddPolylineRibbon(
+                        coastClippedRiverPoints,
+                        riverHalfWidth);
+            }
         }
 
-        private Vector3 GetRiverHexEdgePoint(Vector3 center, int side)
+        private List<Vector3> BuildRiverArcPath(
+            List<Vector3> landPath,
+            int riverColumn,
+            int riverRow,
+            float riverHalfWidth,
+            bool reachesWater)
         {
-            float edgeAngle = Mathf.Deg2Rad * side * 60f;
-            return center + new Vector3(
-                Mathf.Cos(edgeAngle) * tileRadius * 0.8660254f,
-                0f,
-                Mathf.Sin(edgeAngle) * tileRadius * 0.8660254f);
+            if (landPath.Count < 2)
+                return new List<Vector3>(landPath);
+
+            int randomSeed;
+            unchecked
+            {
+                randomSeed = seed * 397 ^ riverColumn * 7919 ^ riverRow * 104729;
+            }
+            var random = new System.Random(randomSeed);
+            var curvedPath = new List<Vector3>();
+            int currentIndex = 0;
+            curvedPath.Add(landPath[0]);
+
+            while (currentIndex < landPath.Count - 1)
+            {
+                int intervalLength = random.Next(2, 5);
+                int lastIndex = landPath.Count - 1;
+                int nextIndex = Mathf.Min(
+                    lastIndex,
+                    currentIndex + intervalLength);
+                if (reachesWater && lastIndex - currentIndex > 1)
+                    nextIndex = Mathf.Min(nextIndex, lastIndex - 1);
+                if (nextIndex <= currentIndex)
+                    nextIndex = currentIndex + 1;
+
+                float targetAngle = 25f + (float)random.NextDouble() * 65f;
+                int preferredSide = random.Next(0, 2) == 0 ? -1 : 1;
+                List<Vector3> bestArc = null;
+                float bestScore = float.MaxValue;
+                float minimumAngle = reachesWater &&
+                                     nextIndex == landPath.Count - 1
+                    ? 5f
+                    : 25f;
+                for (int angleStep = 0; angleStep < 10; angleStep++)
+                {
+                    float angle = Mathf.Max(
+                        minimumAngle,
+                        targetAngle - angleStep * 10f);
+                    bool finalArc = reachesWater &&
+                                    nextIndex == landPath.Count - 1;
+                    for (int sideAttempt = 0; sideAttempt < 2; sideAttempt++)
+                    {
+                        int bendSide = sideAttempt == 0 ? preferredSide : -preferredSide;
+                        List<Vector3> arc = CreateRiverArc(
+                            landPath[currentIndex],
+                            landPath[nextIndex],
+                            angle,
+                            bendSide);
+                        if (!IsRiverPathOnLand(arc, riverHalfWidth, finalArc))
+                            continue;
+
+                        float score = Mathf.Abs(targetAngle - angle) * 0.2f +
+                                      (bendSide == preferredSide ? 0f : 1f);
+                        if (curvedPath.Count > 1)
+                        {
+                            Vector3 incoming = curvedPath[curvedPath.Count - 1] -
+                                               curvedPath[curvedPath.Count - 2];
+                            Vector3 outgoing = arc[1] - arc[0];
+                            incoming.y = 0f;
+                            outgoing.y = 0f;
+                            if (incoming.sqrMagnitude > 0.0001f &&
+                                outgoing.sqrMagnitude > 0.0001f)
+                            {
+                                score += Vector3.Angle(incoming, outgoing);
+                            }
+                        }
+
+                        if (score < bestScore)
+                        {
+                            bestScore = score;
+                            bestArc = arc;
+                        }
+                    }
+
+                    if (bestArc != null)
+                        break;
+                    if (angle <= minimumAngle)
+                        break;
+                }
+
+                if (bestArc != null)
+                {
+                    for (int i = 1; i < bestArc.Count; i++)
+                        curvedPath.Add(bestArc[i]);
+                }
+                else
+                {
+                    for (int i = currentIndex + 1; i <= nextIndex; i++)
+                        curvedPath.Add(landPath[i]);
+                }
+
+                currentIndex = nextIndex;
+            }
+
+            return curvedPath;
         }
 
-        private int GetRiverEdgeIndex(Vector3 center, Vector3 edgePoint)
+        private List<Vector3> SmoothRiverPath(
+            List<Vector3> points,
+            float riverHalfWidth,
+            bool reachesWater)
         {
-            Vector3 direction = edgePoint - center;
-            float angle = Mathf.Atan2(direction.z, direction.x) * Mathf.Rad2Deg;
-            if (angle < 0f)
-                angle += 360f;
-            return Mathf.RoundToInt(angle / 60f) % 6;
+            if (points.Count < 3)
+                return points;
+
+            List<Vector3> controlPoints = ResampleRiverPath(
+                points,
+                Mathf.Max(tileRadius * 0.4f, 0.05f));
+            float[] tangentScales = { 0.5f, 0.35f, 0.2f };
+            for (int i = 0; i < tangentScales.Length; i++)
+            {
+                List<Vector3> splinePoints = InterpolateRiverSpline(
+                    controlPoints,
+                    tangentScales[i]);
+                if (IsRiverPathOnLand(splinePoints, riverHalfWidth, reachesWater))
+                    return splinePoints;
+            }
+
+            return points;
         }
 
-        private Vector3 GetRiverEdgeMidpoint(Vector2Int first, Vector2Int second)
+        private List<Vector3> ClipRiverAtCoast(
+            IList<Vector3> points,
+            float riverHalfWidth)
         {
-            Vector3 firstCenter = GetTileCenter(first.x, first.y, 0f);
-            Vector3 secondCenter = GetTileCenter(second.x, second.y, 0f);
-            float deltaX = secondCenter.x - firstCenter.x;
-            if (deltaX > worldWidth * 0.5f)
-                secondCenter.x -= worldWidth;
-            else if (deltaX < -worldWidth * 0.5f)
-                secondCenter.x += worldWidth;
-            return (firstCenter + secondCenter) * 0.5f;
+            if (points.Count < 2)
+                return new List<Vector3>(points);
+
+            var clippedPoints = new List<Vector3> { points[0] };
+            float safeHalfWidth = riverHalfWidth + tileRadius * 0.01f;
+            for (int i = 1; i < points.Count; i++)
+            {
+                Vector3 start = points[i - 1];
+                Vector3 end = points[i];
+                Vector3 tangent = end - start;
+                tangent.y = 0f;
+                if (tangent.sqrMagnitude < 0.0001f)
+                    continue;
+
+                if (!IsRibbonCrossSectionOnLand(start, tangent, safeHalfWidth))
+                    break;
+                if (IsRibbonCrossSectionOnLand(end, tangent, safeHalfWidth))
+                {
+                    clippedPoints.Add(GetRiverSurfacePoint(end));
+                    continue;
+                }
+
+                float low = 0f;
+                float high = 1f;
+                for (int searchStep = 0; searchStep < 16; searchStep++)
+                {
+                    float middle = (low + high) * 0.5f;
+                    Vector3 middlePoint = Vector3.Lerp(start, end, middle);
+                    if (IsRibbonCrossSectionOnLand(
+                            middlePoint,
+                            tangent,
+                            safeHalfWidth))
+                    {
+                        low = middle;
+                    }
+                    else
+                    {
+                        high = middle;
+                    }
+                }
+
+                float segmentLength = tangent.magnitude;
+                float landwardT = Mathf.Max(
+                    0f,
+                    low - tileRadius * 0.01f / segmentLength);
+                clippedPoints.Add(GetRiverSurfacePoint(
+                    Vector3.Lerp(start, end, landwardT)));
+                break;
+            }
+
+            return clippedPoints;
+        }
+
+        private bool IsRibbonCrossSectionOnLand(
+            Vector3 center,
+            Vector3 tangent,
+            float halfWidth)
+        {
+            tangent.y = 0f;
+            if (tangent.sqrMagnitude < 0.0001f)
+                return false;
+
+            Vector3 side = Vector3.Cross(tangent.normalized, Vector3.up);
+            for (int sample = -4; sample <= 4; sample++)
+            {
+                Vector3 samplePoint = center +
+                                      side * (halfWidth * sample * 0.25f);
+                if (GetSurfaceHeight(samplePoint.x, samplePoint.z) <= 0f)
+                    return false;
+            }
+
+            return true;
+        }
+
+        private List<Vector3> ResampleRiverPath(
+            IList<Vector3> points,
+            float spacing)
+        {
+            var resampledPoints = new List<Vector3>(points.Count)
+            {
+                points[0]
+            };
+            float nextSampleDistance = spacing;
+            float distanceAlongPath = 0f;
+
+            for (int i = 0; i < points.Count - 1; i++)
+            {
+                Vector3 segment = points[i + 1] - points[i];
+                segment.y = 0f;
+                float segmentLength = segment.magnitude;
+                if (segmentLength < 0.0001f)
+                    continue;
+
+                while (nextSampleDistance < distanceAlongPath + segmentLength)
+                {
+                    float t = (nextSampleDistance - distanceAlongPath) / segmentLength;
+                    resampledPoints.Add(Vector3.Lerp(points[i], points[i + 1], t));
+                    nextSampleDistance += spacing;
+                }
+
+                distanceAlongPath += segmentLength;
+            }
+
+            resampledPoints.Add(points[points.Count - 1]);
+            return resampledPoints;
+        }
+
+        private List<Vector3> InterpolateRiverSpline(
+            IList<Vector3> controlPoints,
+            float tangentScale)
+        {
+            const int subdivisionsPerSegment = 4;
+            var splinePoints = new List<Vector3>(
+                (controlPoints.Count - 1) * subdivisionsPerSegment + 1)
+            {
+                GetRiverSurfacePoint(controlPoints[0])
+            };
+
+            for (int i = 0; i < controlPoints.Count - 1; i++)
+            {
+                Vector3 p0 = controlPoints[Mathf.Max(0, i - 1)];
+                Vector3 p1 = controlPoints[i];
+                Vector3 p2 = controlPoints[i + 1];
+                Vector3 p3 = controlPoints[Mathf.Min(controlPoints.Count - 1, i + 2)];
+                Vector3 tangent1 = (p2 - p0) * tangentScale;
+                Vector3 tangent2 = (p3 - p1) * tangentScale;
+
+                for (int step = 1; step <= subdivisionsPerSegment; step++)
+                {
+                    float t = step / (float)subdivisionsPerSegment;
+                    float t2 = t * t;
+                    float t3 = t2 * t;
+                    float h00 = 2f * t3 - 3f * t2 + 1f;
+                    float h10 = t3 - 2f * t2 + t;
+                    float h01 = -2f * t3 + 3f * t2;
+                    float h11 = t3 - t2;
+                    Vector3 point = h00 * p1 +
+                                    h10 * tangent1 +
+                                    h01 * p2 +
+                                    h11 * tangent2;
+                    splinePoints.Add(GetRiverSurfacePoint(point));
+                }
+            }
+
+            return splinePoints;
+        }
+
+        private List<Vector3> CreateRiverArc(
+            Vector3 start,
+            Vector3 end,
+            float centralAngleDegrees,
+            int bendSide)
+        {
+            Vector3 chord = end - start;
+            chord.y = 0f;
+            float chordLength = chord.magnitude;
+            if (chordLength < 0.0001f)
+                return new List<Vector3> { GetRiverSurfacePoint(start) };
+
+            float centralAngle = centralAngleDegrees * Mathf.Deg2Rad;
+            float halfAngle = centralAngle * 0.5f;
+            float radius = chordLength / (2f * Mathf.Sin(halfAngle));
+            Vector3 direction = chord / chordLength;
+            Vector3 normal = new Vector3(-direction.z, 0f, direction.x);
+            Vector3 midpoint = (start + end) * 0.5f;
+            midpoint.y = 0f;
+            Vector3 circleCenter = midpoint -
+                                   normal * (bendSide * radius * Mathf.Cos(halfAngle));
+            Vector3 startRadius = start - circleCenter;
+            float startAngle = Mathf.Atan2(startRadius.z, startRadius.x);
+            float sweepAngle = -bendSide * centralAngle;
+            int segmentCount = Mathf.Max(
+                4,
+                Mathf.CeilToInt(chordLength / (tileRadius * 0.12f)));
+            var arcPoints = new List<Vector3>(segmentCount + 1);
+
+            for (int i = 0; i <= segmentCount; i++)
+            {
+                float t = i / (float)segmentCount;
+                float angle = startAngle + sweepAngle * t;
+                Vector3 point = new Vector3(
+                    circleCenter.x + Mathf.Cos(angle) * radius,
+                    Mathf.Lerp(start.y, end.y, t),
+                    circleCenter.z + Mathf.Sin(angle) * radius);
+                if (i == 0)
+                    point = start;
+                else if (i == segmentCount)
+                    point = end;
+                arcPoints.Add(GetRiverSurfacePoint(point));
+            }
+
+            return arcPoints;
+        }
+
+        private bool IsRiverPathOnLand(
+            IList<Vector3> points,
+            float halfWidth,
+            bool allowWaterAtEnd)
+        {
+            float sampleHalfWidth = halfWidth + tileRadius * 0.015f;
+            bool reachedWater = false;
+            for (int i = 0; i < points.Count; i++)
+            {
+                if (!IsFullyLandAtWorldPosition(points[i]))
+                {
+                    if (!allowWaterAtEnd)
+                        return false;
+                    reachedWater = true;
+                    continue;
+                }
+
+                if (reachedWater)
+                    return false;
+
+                int previousIndex = Mathf.Max(0, i - 1);
+                int nextIndex = Mathf.Min(points.Count - 1, i + 1);
+                Vector3 direction = points[nextIndex] - points[previousIndex];
+                direction.y = 0f;
+                if (direction.sqrMagnitude < 0.0001f)
+                    direction = Vector3.right;
+                else
+                    direction.Normalize();
+
+                Vector3 side = new Vector3(-direction.z, 0f, direction.x);
+                if (!IsFullyLandAtWorldPosition(points[i] + side * sampleHalfWidth) ||
+                    !IsFullyLandAtWorldPosition(points[i] - side * sampleHalfWidth))
+                {
+                    return false;
+                }
+            }
+
+            return !allowWaterAtEnd || reachedWater;
+        }
+
+        private bool IsFullyLandAtWorldPosition(Vector3 position)
+        {
+            if (tileRadius <= 0f || worldWidth <= 0f)
+                return false;
+
+            float wrappedX = Mathf.Repeat(position.x + worldWidth * 0.5f, worldWidth) -
+                             worldWidth * 0.5f;
+            int approximateRow = Mathf.RoundToInt(
+                (position.z + mapDepth * 0.5f - tileRadius) /
+                (tileRadius * 1.5f));
+            float closestDistanceSquared = float.MaxValue;
+            Vector2Int closestTile = new Vector2Int(-1, -1);
+            float horizontalSpacing = Mathf.Sqrt(3f) * tileRadius;
+
+            for (int row = approximateRow - 1; row <= approximateRow + 1; row++)
+            {
+                if (row < 0 || row >= mapHeight)
+                    continue;
+
+                float rowOffset = row % 2 == 0 ? 0f : 0.5f;
+                int approximateColumn = Mathf.RoundToInt(
+                    (wrappedX + worldWidth * 0.5f) / horizontalSpacing - rowOffset);
+                for (int column = approximateColumn - 1;
+                     column <= approximateColumn + 1;
+                     column++)
+                {
+                    int wrappedColumn = (column % mapWidth + mapWidth) % mapWidth;
+                    Vector3 center = GetTileCenter(wrappedColumn, row, 0f);
+                    float deltaX = center.x - wrappedX;
+                    if (deltaX > worldWidth * 0.5f)
+                        center.x -= worldWidth;
+                    else if (deltaX < -worldWidth * 0.5f)
+                        center.x += worldWidth;
+
+                    float x = center.x - wrappedX;
+                    float z = center.z - position.z;
+                    float distanceSquared = x * x + z * z;
+                    if (distanceSquared < closestDistanceSquared)
+                    {
+                        closestDistanceSquared = distanceSquared;
+                        closestTile = new Vector2Int(wrappedColumn, row);
+                    }
+                }
+            }
+
+            return closestTile.x >= 0 &&
+                   tiles[closestTile.x, closestTile.y].IsFullyLand;
         }
 
         private Vector3 GetWrappedTileCenter(Vector2Int position, Vector3 reference)
@@ -1705,7 +2039,10 @@ namespace TerraIncognita.World
 
         private Vector3 GetRiverSurfacePoint(Vector3 point)
         {
-            point.y = Mathf.Max(0.06f, GetSurfaceHeight(point.x, point.z)) + 0.035f;
+            float surfaceHeight = GetSurfaceHeight(point.x, point.z);
+            point.y = surfaceHeight > 0f
+                ? Mathf.Max(0.06f, surfaceHeight) + 0.035f
+                : 0.035f;
             return point;
         }
 
@@ -2157,6 +2494,44 @@ namespace TerraIncognita.World
                 triangles.Add(first + 2);
                 triangles.Add(first + 1);
                 triangles.Add(first + 3);
+            }
+
+            public void AddPolylineRibbon(IList<Vector3> points, float halfWidth)
+            {
+                if (points.Count < 2)
+                    return;
+
+                int firstVertex = vertices.Count;
+                for (int i = 0; i < points.Count; i++)
+                {
+                    int previousIndex = Mathf.Max(0, i - 1);
+                    int nextIndex = Mathf.Min(points.Count - 1, i + 1);
+                    Vector3 direction = points[nextIndex] - points[previousIndex];
+                    direction.y = 0f;
+                    if (direction.sqrMagnitude < 0.0001f)
+                    {
+                        direction = i + 1 < points.Count
+                            ? points[i + 1] - points[i]
+                            : points[i] - points[i - 1];
+                        direction.y = 0f;
+                    }
+
+                    Vector3 side = Vector3.Cross(direction.normalized, Vector3.up) *
+                                   halfWidth;
+                    vertices.Add(points[i] - side);
+                    vertices.Add(points[i] + side);
+                }
+
+                for (int i = 0; i < points.Count - 1; i++)
+                {
+                    int first = firstVertex + i * 2;
+                    triangles.Add(first);
+                    triangles.Add(first + 1);
+                    triangles.Add(first + 2);
+                    triangles.Add(first + 2);
+                    triangles.Add(first + 1);
+                    triangles.Add(first + 3);
+                }
             }
 
             public Mesh Build(string meshName)
