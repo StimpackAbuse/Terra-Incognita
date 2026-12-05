@@ -432,7 +432,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.ProceduralHexWorld
   mapSize: 4
   mapType: 0
-  seed: 129127
+  seed: 130544
   playerCount: 6
   tileRadius: 1
   renderSubdivisions: 5

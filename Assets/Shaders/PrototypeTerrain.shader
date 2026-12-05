@@ -9,18 +9,26 @@ Shader "TerraIncognita/PrototypeTerrain"
         _SnowColor ("Snow Texture Tint", Color) = (1, 1, 1, 1)
         [NoScaleOffset] _GrasslandTex ("Grassland", 2D) = "white" {}
         [NoScaleOffset] _PlainsTex ("Plains", 2D) = "white" {}
-        [NoScaleOffset] _RockyHillsTex ("Rocky Hills", 2D) = "white" {}
+        [NoScaleOffset] _DesertTex ("Desert", 2D) = "white" {}
+        [NoScaleOffset] _SavannaTex ("Savanna", 2D) = "white" {}
+        [NoScaleOffset] _RainforestTex ("Tropical Rainforest", 2D) = "white" {}
+        [NoScaleOffset] _TemperateForestTex ("Temperate Forest", 2D) = "white" {}
+        [NoScaleOffset] _BorealForestTex ("Boreal Forest", 2D) = "white" {}
+        [NoScaleOffset] _TundraTex ("Tundra", 2D) = "white" {}
+        [NoScaleOffset] _WetlandTex ("Wetland", 2D) = "white" {}
         [NoScaleOffset] _MountainRockTex ("Mountain Rock", 2D) = "white" {}
+        [NoScaleOffset] _RockyHillsTex ("Rocky Hills", 2D) = "white" {}
         [NoScaleOffset] _SnowTex ("Snow", 2D) = "white" {}
         [NoScaleOffset] _SandCoastTex ("Sand / Coast", 2D) = "white" {}
         [NoScaleOffset] _WetRiverbankTex ("Wet Riverbank", 2D) = "white" {}
         _BiomeTextureScale ("Biome Texture World Scale", Float) = 0.08
         _BiomeBlendWidth ("Biome Blend Width", Range(0.01, 0.5)) = 0.22
-        _BiomeBoundaryNoiseScale ("Biome Boundary Noise Scale", Float) = 4.5
-        _BiomeBoundaryNoiseStrength ("Biome Boundary Noise Strength", Range(0, 0.5)) = 0.22
+        _ClimateBiomeBlendWidth ("Climate Biome Gradient Width", Range(0.1, 0.8)) = 0.8
+        _BiomeBoundaryNoiseScale ("Biome Boundary Noise Scale", Float) = 24
+        _BiomeBoundaryNoiseStrength ("Biome Boundary Noise Strength", Range(0, 0.5)) = 0.38
         _PlainsBoundaryScale ("Plains Boundary Warp Scale", Float) = 28
         _PlainsBoundaryStrength ("Plains Boundary Warp Strength", Range(0, 2)) = 0.2
-        _RiverbankBlendStrength ("Riverbank Blend Strength", Range(0, 1)) = 0.22
+        _RiverbankBlendStrength ("Riverbank Blend Strength", Range(0, 1)) = 0.24
         _NoiseScale ("Macro Detail Scale", Float) = 64
         _NoiseStrength ("Macro Color Variation", Range(0, 0.5)) = 0.14
         _DetailScale ("Fine Detail Scale", Float) = 4.5
@@ -31,6 +39,7 @@ Shader "TerraIncognita/PrototypeTerrain"
         _RockHeightStart ("Rock Elevation Start", Float) = 0.45
         _RockHeightBlend ("Rock Elevation Blend", Float) = 0.7
         _ShoreBlend ("Shore Blend", Range(0, 1)) = 0.9
+        _CoastalSnowSuppression ("Coastal Snow Suppression", Range(0, 1)) = 0.95
         _SnowHeight ("Snow Elevation Start", Float) = 0.72
         _SnowHeightFade ("Snow Elevation Fade", Float) = 0.48
         _SnowTempStart ("Snow Temperature Start", Range(0, 1)) = 0.18
@@ -82,17 +91,18 @@ Shader "TerraIncognita/PrototypeTerrain"
             TEXTURE2D(_GrasslandTex);
             SAMPLER(sampler_GrasslandTex);
             TEXTURE2D(_PlainsTex);
-            SAMPLER(sampler_PlainsTex);
-            TEXTURE2D(_RockyHillsTex);
-            SAMPLER(sampler_RockyHillsTex);
+            TEXTURE2D(_DesertTex);
+            TEXTURE2D(_SavannaTex);
+            TEXTURE2D(_RainforestTex);
+            TEXTURE2D(_TemperateForestTex);
+            TEXTURE2D(_BorealForestTex);
+            TEXTURE2D(_TundraTex);
+            TEXTURE2D(_WetlandTex);
             TEXTURE2D(_MountainRockTex);
-            SAMPLER(sampler_MountainRockTex);
+            TEXTURE2D(_RockyHillsTex);
             TEXTURE2D(_SnowTex);
-            SAMPLER(sampler_SnowTex);
             TEXTURE2D(_SandCoastTex);
-            SAMPLER(sampler_SandCoastTex);
             TEXTURE2D(_WetRiverbankTex);
-            SAMPLER(sampler_WetRiverbankTex);
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _Level1Color;
@@ -102,6 +112,7 @@ Shader "TerraIncognita/PrototypeTerrain"
                 half4 _SnowColor;
                 float _BiomeTextureScale;
                 half _BiomeBlendWidth;
+                half _ClimateBiomeBlendWidth;
                 float _BiomeBoundaryNoiseScale;
                 half _BiomeBoundaryNoiseStrength;
                 float _PlainsBoundaryScale;
@@ -117,6 +128,7 @@ Shader "TerraIncognita/PrototypeTerrain"
                 float _RockHeightStart;
                 float _RockHeightBlend;
                 half _ShoreBlend;
+                half _CoastalSnowSuppression;
                 float _SnowHeight;
                 float _SnowHeightFade;
                 half _SnowTempStart;
@@ -138,6 +150,7 @@ Shader "TerraIncognita/PrototypeTerrain"
                 float4 color : COLOR;
                 float4 climateData : TEXCOORD1;
                 float4 biomeColor : TEXCOORD2;
+                float4 surfaceData : TEXCOORD3;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -151,6 +164,7 @@ Shader "TerraIncognita/PrototypeTerrain"
                 half3 biomeColor : TEXCOORD4;
                 half fogFactor : TEXCOORD5;
                 float4 shadowCoord : TEXCOORD6;
+                float4 surfaceData : TEXCOORD7;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -200,27 +214,11 @@ Shader "TerraIncognita/PrototypeTerrain"
                 return saturate(0.5 + noise * 0.70710678);
             }
 
-            float PeriodicCurvedNoise(float3 positionWS, float scale)
+            half3 SampleBiomeTexture(TEXTURE2D_PARAM(textureName, samplerName), float2 uv, float macroNoise)
             {
-                float width = max(_WorldWidth, 1.0);
-                float safeScale = max(scale, 0.01);
-                float cycles = max(round(width / safeScale), 1.0);
-                float phase = frac(positionWS.x / width) * 6.2831853 * cycles;
-                float depth = positionWS.z / safeScale * 6.2831853;
-                float warpA = sin(phase * 2.0 + depth * 0.61) * 0.55 +
-                              sin(phase * 3.0 - depth * 0.37) * 0.3;
-                float warpB = sin(phase * 5.0 + depth * 0.29);
-                float broadWave = sin(phase + warpA * 1.35);
-                float crossWave = sin(depth * 1.07 + warpB * 1.05);
-                float detailWave = sin(
-                    phase * 2.0 - depth * 1.73 +
-                    sin(phase * 4.0 + depth * 0.47) * 0.65);
-                return saturate(0.5 + (broadWave + crossWave + detailWave) * 0.16);
-            }
-
-            half3 SampleBiomeTexture(TEXTURE2D_PARAM(textureName, samplerName), float2 uv)
-            {
-                return SAMPLE_TEXTURE2D(textureName, samplerName, uv).rgb;
+                half3 primary = SAMPLE_TEXTURE2D(textureName, samplerName, uv).rgb;
+                half3 secondary = SAMPLE_TEXTURE2D(textureName, samplerName, uv * 0.43 + float2(0.37, 0.71)).rgb;
+                return lerp(primary, secondary, saturate(macroNoise * 0.35h));
             }
 
             Varyings TerrainVertex(Attributes input)
@@ -237,6 +235,7 @@ Shader "TerraIncognita/PrototypeTerrain"
                 output.color = input.color;
                 output.climateData = input.climateData;
                 output.biomeColor = input.biomeColor.rgb;
+                output.surfaceData = input.surfaceData;
                 output.fogFactor = ComputeFogFactor(positionInputs.positionCS.z);
                 output.shadowCoord = TransformWorldToShadowCoord(positionInputs.positionWS);
                 return output;
@@ -294,35 +293,34 @@ Shader "TerraIncognita/PrototypeTerrain"
                 }
                 else
                 {
-                    half temperature = saturate(input.climateData.y);
-                    half humidity = saturate(input.climateData.z);
-                    half ridge = saturate(input.climateData.w);
                     float macroVariation = (macroNoise - 0.5) * 2.0 * _NoiseStrength;
                     float detailVariation = (detailNoise - 0.5) * 2.0 * _DetailStrength;
                     half slope = 1.0h - saturate(geometricNormal.y);
                     float blendWidth = max(_BiomeBlendWidth, 0.001h);
                     float blendHalfWidth = blendWidth * 0.5;
+                    float climateBlendHalfWidth =
+                        max(_ClimateBiomeBlendWidth, blendWidth) * 0.5;
                     float boundaryWarpScale = max(_BiomeBoundaryNoiseScale, 0.5);
                     float boundaryWarpDistance =
-                        boundaryWarpScale * 1.25 * _BiomeBoundaryNoiseStrength;
+                        boundaryWarpScale * 1.75 * _BiomeBoundaryNoiseStrength;
                     float2 boundaryDomainWarp = float2(
-                        PeriodicCurvedNoise(
+                        PeriodicNoise(
                             input.positionWS + float3(-53.1, 0.0, 27.4),
                             boundaryWarpScale * 0.8) - 0.5,
-                        PeriodicCurvedNoise(
+                        PeriodicNoise(
                             input.positionWS + float3(36.8, 0.0, -72.6),
                             boundaryWarpScale * 0.8) - 0.5) *
                         (2.0 * boundaryWarpDistance);
                     float3 warpedBoundaryPosition = input.positionWS +
                         float3(boundaryDomainWarp.x, 0.0, boundaryDomainWarp.y);
-                    float boundaryNoise = (PeriodicCurvedNoise(
+                    float boundaryNoise = (PeriodicNoise(
                         warpedBoundaryPosition,
                         boundaryWarpScale) - 0.5) * _BiomeBoundaryNoiseStrength;
-                    float detailBoundaryNoise = (PeriodicCurvedNoise(
+                    float detailBoundaryNoise = (PeriodicNoise(
                         warpedBoundaryPosition + float3(23.7, 0.0, 41.3),
                         max(_BiomeBoundaryNoiseScale * 0.55, 0.5)) - 0.5) *
                         _BiomeBoundaryNoiseStrength;
-                    float coastBoundaryNoise = (PeriodicCurvedNoise(
+                    float coastBoundaryNoise = (PeriodicNoise(
                         warpedBoundaryPosition + float3(-37.1, 0.0, 13.9),
                         max(_BiomeBoundaryNoiseScale * 0.82, 0.5)) - 0.5) *
                         _BiomeBoundaryNoiseStrength;
@@ -330,42 +328,56 @@ Shader "TerraIncognita/PrototypeTerrain"
                     float plainsWarpDistance =
                         plainsWarpScale * 1.25 * _PlainsBoundaryStrength;
                     float2 plainsDomainWarp = float2(
-                        PeriodicCurvedNoise(
+                        PeriodicNoise(
                             input.positionWS + float3(17.3, 0.0, -29.1),
                             plainsWarpScale * 0.8) - 0.5,
-                        PeriodicCurvedNoise(
+                        PeriodicNoise(
                             input.positionWS + float3(-41.7, 0.0, 11.9),
                             plainsWarpScale * 0.8) - 0.5) *
                         (2.0 * plainsWarpDistance);
                     float3 warpedPlainsPosition = input.positionWS +
                         float3(plainsDomainWarp.x, 0.0, plainsDomainWarp.y);
-                    float plainsMacroNoise = PeriodicCurvedNoise(
+                    float plainsMacroNoise = PeriodicNoise(
                         warpedPlainsPosition,
                         plainsWarpScale);
-                    float plainsDetailNoise = PeriodicCurvedNoise(
+                    float plainsDetailNoise = PeriodicNoise(
                         warpedPlainsPosition + float3(61.2, 0.0, -13.7),
                         max(plainsWarpScale * 0.38, 0.5));
                     float plainsBoundaryNoise =
                         (plainsMacroNoise - 0.5) * _PlainsBoundaryStrength * 1.7 +
                         (plainsDetailNoise - 0.5) * _PlainsBoundaryStrength * 0.45;
-                    float landBlend = smoothstep(
-                        -blendHalfWidth,
-                        blendHalfWidth,
-                        input.positionWS.y);
+                    half temperature = saturate(
+                        input.climateData.y + boundaryNoise * 1.5);
+                    half humidity = saturate(
+                        input.climateData.z + detailBoundaryNoise);
+                    half precipitation = saturate(
+                        input.climateData.w + detailBoundaryNoise);
+                    half climateMoisture = saturate((humidity + precipitation) * 0.5h);
+                    half ridge = saturate(input.surfaceData.x);
                     float2 biomeUv = float2(
                         frac(input.positionWS.x / max(_WorldWidth, 1.0)) *
                             max(round(_WorldWidth * max(_BiomeTextureScale, 0.001)), 1.0),
                         input.positionWS.z * max(_BiomeTextureScale, 0.001));
 
+                    half shoreNoiseMod = 1.0h + coastBoundaryNoise * 1.2h;
+                    half shoreMask = smoothstep(
+                        0.12h,
+                        0.88h,
+                        saturate(input.color.b * shoreNoiseMod));
+                    half coastalSnowMask = smoothstep(
+                        0.15h,
+                        0.5h,
+                        saturate(input.color.b));
                     half snowWeight = saturate(max(
                         1.0h - smoothstep(
-                            _SnowTempStart - blendHalfWidth + boundaryNoise,
-                            _SnowTempEnd + blendHalfWidth + boundaryNoise,
+                            _SnowTempStart - blendHalfWidth,
+                            _SnowTempEnd + blendHalfWidth,
                             temperature),
                         smoothstep(
                             _SnowHeight - blendHalfWidth + boundaryNoise,
                             _SnowHeight + max(_SnowHeightFade, blendWidth) + boundaryNoise,
-                            input.positionWS.y)));
+                            input.positionWS.y))) *
+                        (1.0h - coastalSnowMask * _CoastalSnowSuppression);
                     half mountainWeight = smoothstep(
                         0.83h - blendHalfWidth + boundaryNoise,
                         0.83h + blendHalfWidth + boundaryNoise,
@@ -384,65 +396,105 @@ Shader "TerraIncognita/PrototypeTerrain"
                             ridge),
                         slopeRock * 0.68h));
                     hillWeight *= 1.0h - mountainWeight;
-                    half hotWeight = smoothstep(
-                        0.62h - blendHalfWidth + detailBoundaryNoise,
-                        0.62h + blendHalfWidth + detailBoundaryNoise,
-                        temperature);
-                    half dryWeight = 1.0h - smoothstep(
-                        0.35h - blendHalfWidth + detailBoundaryNoise,
-                        0.35h + blendHalfWidth + detailBoundaryNoise,
-                        humidity);
-                    half desertWeight = hotWeight * dryWeight;
-                    half shoreMask = smoothstep(
-                        0.5h - blendWidth + coastBoundaryNoise,
-                        0.5h + blendWidth + coastBoundaryNoise,
-                        saturate(input.color.b));
-                    half sandWeight = saturate(max(
-                        desertWeight,
-                        shoreMask * _ShoreBlend));
-                    half riverMask = smoothstep(
-                        0.5h - blendWidth + coastBoundaryNoise,
-                        0.5h + blendWidth + coastBoundaryNoise,
-                        saturate(input.color.r));
-                    half riverWeight = riverMask * _RiverbankBlendStrength;
+                    half sandWeight = shoreMask * _ShoreBlend;
+                    // Temporarily disabled to isolate biome boundary artifact
+                    half riverMask = 0.0h;
+                    half riverWeight = 0.0h;
 
                     half warpedHumidity = saturate(humidity + plainsBoundaryNoise);
                     half grassRatio = smoothstep(
-                        0.5h - blendHalfWidth,
-                        0.5h + blendHalfWidth,
+                        0.5h - climateBlendHalfWidth,
+                        0.5h + climateBlendHalfWidth,
                         warpedHumidity);
+
+                    half coldToTemperate = smoothstep(
+                        0.28h - climateBlendHalfWidth,
+                        0.28h + climateBlendHalfWidth,
+                        temperature);
+                    half temperateToHot = smoothstep(
+                        0.64h - climateBlendHalfWidth,
+                        0.64h + climateBlendHalfWidth,
+                        temperature);
+                    half dryToSavanna = smoothstep(
+                        0.30h - climateBlendHalfWidth,
+                        0.30h + climateBlendHalfWidth,
+                        climateMoisture);
+                    half savannaToRainforest = smoothstep(
+                        0.62h - climateBlendHalfWidth,
+                        0.62h + climateBlendHalfWidth,
+                        climateMoisture);
+                    half temperateForestBlend = smoothstep(
+                            0.42h - climateBlendHalfWidth,
+                            0.58h + climateBlendHalfWidth,
+                            climateMoisture) *
+                        lerp(0.55h, 1.0h, saturate(input.surfaceData.y));
+                    half borealFraction = smoothstep(
+                        0.30h - climateBlendHalfWidth,
+                        0.50h + climateBlendHalfWidth,
+                        climateMoisture) *
+                        lerp(0.5h, 1.0h, saturate(input.surfaceData.y));
+                    half wetlandWeight = smoothstep(
+                        0.38h + detailBoundaryNoise * 0.3,
+                        0.72h + detailBoundaryNoise * 0.3,
+                        saturate(input.surfaceData.w));
                     half specialWeightSum =
                         snowWeight + mountainWeight + hillWeight + sandWeight + riverWeight;
                     half specialCoverage = saturate(specialWeightSum);
                     half specialScale = specialCoverage / max(specialWeightSum, 0.001h);
-                    half baseCoverage = 1.0h - specialCoverage;
+
+                    half3 groundTexture = lerp(
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_PlainsTex, sampler_GrasslandTex), biomeUv, macroNoise),
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_GrasslandTex, sampler_GrasslandTex), biomeUv, macroNoise),
+                        grassRatio);
+                    half3 temperateTexture = lerp(
+                        groundTexture,
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_TemperateForestTex, sampler_GrasslandTex), biomeUv, macroNoise),
+                        temperateForestBlend);
+                    half3 coldTexture = lerp(
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_TundraTex, sampler_GrasslandTex), biomeUv, macroNoise),
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_BorealForestTex, sampler_GrasslandTex), biomeUv, macroNoise),
+                        borealFraction);
+                    half3 hotTexture = lerp(
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_DesertTex, sampler_GrasslandTex), biomeUv, macroNoise),
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_SavannaTex, sampler_GrasslandTex), biomeUv, macroNoise),
+                        dryToSavanna);
+                    hotTexture = lerp(
+                        hotTexture,
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_RainforestTex, sampler_GrasslandTex), biomeUv, macroNoise),
+                        savannaToRainforest);
+
+                    half3 climateTexture = lerp(
+                        coldTexture,
+                        temperateTexture,
+                        coldToTemperate);
+                    climateTexture = lerp(
+                        climateTexture,
+                        hotTexture,
+                        temperateToHot);
+                    climateTexture = lerp(
+                        climateTexture,
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_WetlandTex, sampler_GrasslandTex), biomeUv, macroNoise),
+                        wetlandWeight);
+
+                    half3 specialTexture =
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_SnowTex, sampler_GrasslandTex), biomeUv, macroNoise) *
+                            _SnowColor.rgb * snowWeight * specialScale +
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_MountainRockTex, sampler_GrasslandTex), biomeUv, macroNoise) *
+                            _RockColor.rgb * mountainWeight * specialScale +
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_RockyHillsTex, sampler_GrasslandTex), biomeUv, macroNoise) *
+                            _RockColor.rgb * hillWeight * specialScale +
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_SandCoastTex, sampler_GrasslandTex), biomeUv, macroNoise) *
+                            _SandColor.rgb * sandWeight * specialScale +
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_WetRiverbankTex, sampler_GrasslandTex), biomeUv, macroNoise) *
+                            _RiverColor.rgb * riverWeight * specialScale;
+                    half3 terrainTexture = lerp(
+                        climateTexture,
+                        specialTexture,
+                        specialCoverage);
                     half snowLayer = snowWeight * specialScale;
                     half mountainLayer = mountainWeight * specialScale;
-                    half hillLayer = hillWeight * specialScale;
-                    half sandLayer = sandWeight * specialScale;
                     half riverLayer = riverWeight * specialScale;
-                    half grassLayer = baseCoverage * grassRatio;
-                    half plainsLayer = baseCoverage * (1.0h - grassRatio);
-
-                    half3 terrainTexture =
-                        SampleBiomeTexture(TEXTURE2D_ARGS(_SnowTex, sampler_SnowTex), biomeUv) *
-                            _SnowColor.rgb * snowLayer +
-                        SampleBiomeTexture(TEXTURE2D_ARGS(_MountainRockTex, sampler_MountainRockTex), biomeUv) *
-                            _RockColor.rgb * mountainLayer +
-                        SampleBiomeTexture(TEXTURE2D_ARGS(_RockyHillsTex, sampler_RockyHillsTex), biomeUv) *
-                            _RockColor.rgb * hillLayer +
-                        SampleBiomeTexture(TEXTURE2D_ARGS(_SandCoastTex, sampler_SandCoastTex), biomeUv) *
-                            _SandColor.rgb * sandLayer +
-                        SampleBiomeTexture(TEXTURE2D_ARGS(_WetRiverbankTex, sampler_WetRiverbankTex), biomeUv) *
-                            _RiverColor.rgb * riverLayer +
-                        SampleBiomeTexture(TEXTURE2D_ARGS(_GrasslandTex, sampler_GrasslandTex), biomeUv) *
-                            grassLayer +
-                        SampleBiomeTexture(TEXTURE2D_ARGS(_PlainsTex, sampler_PlainsTex), biomeUv) *
-                            plainsLayer;
-                    albedo = lerp(
-                        input.biomeColor * _Level1Color.rgb,
-                        terrainTexture * _Level1Color.rgb,
-                        landBlend);
+                    albedo = terrainTexture * _Level1Color.rgb;
                     albedo *= max(0.55, 1.0 + macroVariation + detailVariation);
 
                     half rockBlend = saturate(max(slopeRock, mountainWeight));

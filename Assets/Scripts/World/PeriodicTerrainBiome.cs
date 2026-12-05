@@ -270,6 +270,15 @@ namespace TerraIncognita.World
                 Precipitation);
         }
 
+        public Vector4 ToSurfaceVector()
+        {
+            return new Vector4(
+                MountainRidge,
+                ForestDensity,
+                PrairieDensity,
+                WetlandProbability);
+        }
+
         public Vector4 ToBiomeColorVector()
         {
             return new Vector4(

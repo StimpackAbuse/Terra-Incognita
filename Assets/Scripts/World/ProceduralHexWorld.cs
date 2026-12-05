@@ -61,6 +61,21 @@ namespace TerraIncognita.World
     public sealed class ProceduralHexWorld : MonoBehaviour
     {
         private static readonly int WorldWidthProperty = Shader.PropertyToID("_WorldWidth");
+        private static readonly int BiomeBlendWidthProperty = Shader.PropertyToID("_BiomeBlendWidth");
+        private static readonly int ClimateBiomeBlendWidthProperty = Shader.PropertyToID("_ClimateBiomeBlendWidth");
+        private static readonly int BiomeBoundaryNoiseScaleProperty = Shader.PropertyToID("_BiomeBoundaryNoiseScale");
+        private static readonly int BiomeBoundaryNoiseStrengthProperty = Shader.PropertyToID("_BiomeBoundaryNoiseStrength");
+        private static readonly int SlopeStartProperty = Shader.PropertyToID("_SlopeStart");
+        private static readonly int SlopeEndProperty = Shader.PropertyToID("_SlopeEnd");
+        private static readonly int RockHeightStartProperty = Shader.PropertyToID("_RockHeightStart");
+        private static readonly int RockHeightBlendProperty = Shader.PropertyToID("_RockHeightBlend");
+        private static readonly int SnowHeightProperty = Shader.PropertyToID("_SnowHeight");
+        private static readonly int SnowHeightFadeProperty = Shader.PropertyToID("_SnowHeightFade");
+        private static readonly int RiverbankBlendStrengthProperty = Shader.PropertyToID("_RiverbankBlendStrength");
+        private static readonly int ShoreBlendProperty = Shader.PropertyToID("_ShoreBlend");
+        private static readonly int OverlayOpacityProperty = Shader.PropertyToID("_Opacity");
+        private static readonly int OverlayFadeStartProperty = Shader.PropertyToID("_DistanceFadeStart");
+        private static readonly int OverlayFadeEndProperty = Shader.PropertyToID("_DistanceFadeEnd");
         private const float MinimumHemisphereLandShare = 0.3f;
         private const float MaximumHemisphereLandScoreBias = 0.8f;
         private const int InitialRiverSourceSpacing = 6;
@@ -86,15 +101,36 @@ namespace TerraIncognita.World
 
         [Header("Biome Region Boundaries")]
         [SerializeField, Min(0f)] private float biomeDomainWarpStrength = 14f;
+        [SerializeField, Range(0f, 1f)] private float hexNeighborInfluence = 0.3f;
+        [SerializeField, Range(0.6f, 2f)] private float hexBlendRadiusInTileRadii = 1.25f;
+
+        [Header("Shader Biome & Elevation Blending")]
+        [SerializeField] private bool overrideMaterialBlendSettings = true;
+        [SerializeField, Range(0.01f, 0.5f)] private float biomeBlendWidth = 0.26f;
+        [SerializeField, Range(0.1f, 0.8f)] private float climateBiomeBlendWidth = 0.72f;
+        [SerializeField, Min(0.5f)] private float biomeBoundaryNoiseScale = 18f;
+        [SerializeField, Range(0f, 0.5f)] private float biomeBoundaryNoiseStrength = 0.36f;
+        [SerializeField, Range(0f, 1f)] private float slopeStart = 0.22f;
+        [SerializeField, Range(0f, 1f)] private float slopeEnd = 0.62f;
+        [SerializeField, Min(0f)] private float rockHeightStart = 0.45f;
+        [SerializeField, Min(0.05f)] private float rockHeightBlend = 0.7f;
+        [SerializeField, Min(0f)] private float snowHeight = 0.72f;
+        [SerializeField, Min(0.05f)] private float snowHeightFade = 0.48f;
+        [SerializeField, Range(0f, 1f)] private float riverbankBlendStrength = 0f;
+        [SerializeField, Range(0f, 1f)] private float shoreBlend = 0.85f;
 
         [Header("Hex Grid Overlay")]
+        [SerializeField] private bool showHexGridOverlay = true;
         [SerializeField] private Material hexBoundaryMaterial;
-        [SerializeField] private Color hexBoundaryColor = new Color(0.18f, 0.25f, 0.2f, 0.24f);
-        [SerializeField, Range(0.001f, 0.02f)] private float hexBoundaryLineWidth = 0.006f;
-        [SerializeField, Range(0f, 0.1f)] private float hexBoundaryDistortion = 0.035f;
+        [SerializeField] private Color hexBoundaryColor = new Color(0.18f, 0.25f, 0.2f, 0.2f);
+        [SerializeField, Range(0f, 1f)] private float hexBoundaryOpacity = 0.85f;
+        [SerializeField, Range(0.001f, 0.02f)] private float hexBoundaryLineWidth = 0.005f;
+        [SerializeField, Range(0f, 0.1f)] private float hexBoundaryDistortion = 0.03f;
+        [SerializeField, Min(1f)] private float hexBoundaryFadeStart = 45f;
+        [SerializeField, Min(2f)] private float hexBoundaryFadeEnd = 140f;
 
         [Header("Riverbank Blending")]
-        [SerializeField, Range(0.1f, 0.5f)] private float riverbankWidthInTileRadii = 0.28f;
+        [SerializeField, Range(0.08f, 0.5f)] private float riverbankWidthInTileRadii = 0.18f;
 
         [Header("Chunk Loading")]
         [SerializeField] private Camera targetCamera;
@@ -828,6 +864,8 @@ namespace TerraIncognita.World
             float climateZ = worldZ +
                 (Noise01(biomeWarpZNoise, worldX, worldZ) - 0.5f) *
                 2f * biomeDomainWarpStrength;
+            float climateLatitude = Mathf.Abs(
+                (climateZ + mapDepth * 0.5f) * (2f / mapDepth) - 1f);
             float broad = Noise01(landNoise, worldX, worldZ);
             float detail = Noise01(detailNoise, worldX, worldZ);
             float climateBroad = Noise01(landNoise, climateX, climateZ);
@@ -863,10 +901,10 @@ namespace TerraIncognita.World
             float height = Mathf.Lerp(-0.18f, elevation, landBlend);
             bool isLand = height > 0f;
             float temperature = Mathf.Clamp01(
-                1f - latitude * 0.9f - Mathf.Max(0f, height) * 0.035f +
+                1f - climateLatitude * 0.9f - Mathf.Max(0f, height) * 0.035f +
                 (climateBroad - 0.5f) * 0.12f);
             float humidity = Mathf.Clamp01(
-                0.08f + moisture * 0.5f + latitude * 0.08f);
+                0.08f + moisture * 0.5f + climateLatitude * 0.08f);
             ProceduralHexTerrain terrain = ClassifyTerrain(
                 isLand,
                 temperature,
@@ -1603,12 +1641,15 @@ namespace TerraIncognita.World
             generatedMeshes.Add(oceanMesh);
             layers.Add(new MeshLayer("Ocean", oceanMesh, oceanMaterial, false, true));
 
-            AddMeshLayer(
-                layers,
-                "Hex Tile Boundaries",
-                BuildHexBoundaryMesh(),
-                hexBoundaryColor,
-                CreateHexBoundaryMaterial());
+            if (showHexGridOverlay)
+            {
+                AddMeshLayer(
+                    layers,
+                    "Hex Tile Boundaries",
+                    BuildHexBoundaryMesh(),
+                    hexBoundaryColor,
+                    CreateHexBoundaryMaterial());
+            }
 
             var featureBuilders = new Dictionary<ProceduralHexFeature, HexMeshBuilder>();
             var resourceBuilders = new Dictionary<ProceduralHexResource, HexMeshBuilder>();
@@ -1688,9 +1729,11 @@ namespace TerraIncognita.World
                 var uv0 = new List<Vector4>();
                 var uv1 = new List<Vector4>();
                 var uv2 = new List<Vector4>();
+                var uv3 = new List<Vector4>();
                 mesh.GetUVs(0, uv0);
                 mesh.GetUVs(1, uv1);
                 mesh.GetUVs(2, uv2);
+                mesh.GetUVs(3, uv3);
                 Vector3[] sourceVertices = mesh.vertices;
                 Vector3[] sourceNormals = mesh.normals;
                 Color[] sourceColors = mesh.colors;
@@ -1722,7 +1765,8 @@ namespace TerraIncognita.World
                     {
                         builder = new ChunkMeshBuilder(layer, sourceNormals.Length > 0,
                             sourceColors.Length > 0, uv0.Count == sourceVertices.Length,
-                            uv1.Count == sourceVertices.Length, uv2.Count == sourceVertices.Length);
+                            uv1.Count == sourceVertices.Length, uv2.Count == sourceVertices.Length,
+                            uv3.Count == sourceVertices.Length);
                         layerChunks.Add(key, builder);
                     }
 
@@ -1735,7 +1779,8 @@ namespace TerraIncognita.World
                         GetArrayValue(uv0, third), GetArrayValue(uv1, first),
                         GetArrayValue(uv1, second), GetArrayValue(uv1, third),
                         GetArrayValue(uv2, first), GetArrayValue(uv2, second),
-                        GetArrayValue(uv2, third), wrapOffset);
+                        GetArrayValue(uv2, third), GetArrayValue(uv3, first),
+                        GetArrayValue(uv3, second), GetArrayValue(uv3, third), wrapOffset);
                 }
 
                 foreach (KeyValuePair<Vector2Int, ChunkMeshBuilder> entry in layerChunks)
@@ -1878,6 +1923,10 @@ namespace TerraIncognita.World
                 {
                     var properties = new MaterialPropertyBlock();
                     properties.SetFloat(WorldWidthProperty, worldWidth);
+                    if (overrideMaterialBlendSettings)
+                    {
+                        ApplyTerrainBlendProperties(properties);
+                    }
                     renderer.SetPropertyBlock(properties);
                 }
             }
@@ -1919,6 +1968,7 @@ namespace TerraIncognita.World
             var heights = new float[vertexCount];
             var climateData = new List<Vector4>(vertexCount);
             var biomeColors = new List<Vector4>(vertexCount);
+            var surfaceData = new List<Vector4>(vertexCount);
             var uvs = new List<Vector2>(vertexCount);
 
             for (int row = 0; row < rows; row++)
@@ -1931,21 +1981,54 @@ namespace TerraIncognita.World
                     TerrainSample sample = SampleTerrain(worldX, worldZ);
                     heights[index] = sample.Height;
                     vertices[index] = new Vector3(worldX, sample.Height, worldZ);
-                    colors[index] = new Color(
-                        SampleRiverbankBlend(worldX, worldZ),
-                        0f,
+                    float riverbankBlend = SampleRiverbankBlend(worldX, worldZ);
+                    HexBiomeInfluence neighborInfluence = SampleHexBiomeInfluence(
+                        worldX,
+                        worldZ,
+                        sample);
+                    float blendedTemperature = Mathf.Lerp(
+                        sample.Temperature,
+                        neighborInfluence.Temperature,
+                        hexNeighborInfluence);
+                    float blendedHumidity = Mathf.Lerp(
+                        sample.Humidity,
+                        neighborInfluence.Humidity,
+                        hexNeighborInfluence);
+                    float blendedRidge = Mathf.Lerp(
+                        sample.Ridge,
+                        neighborInfluence.Ridge,
+                        hexNeighborInfluence);
+                    float blendedShore = Mathf.Max(
                         sample.BeachBlend,
+                        neighborInfluence.ShoreBlend * hexNeighborInfluence);
+                    Color blendedBiomeColor = Color.Lerp(
+                        sample.BiomeColor,
+                        neighborInfluence.BiomeColor,
+                        hexNeighborInfluence);
+                    colors[index] = new Color(
+                        riverbankBlend,
+                        0f,
+                        blendedShore,
                         1f);
                     climateData.Add(new Vector4(
                         sample.Latitude,
-                        sample.Temperature,
-                        sample.Humidity,
-                        sample.Ridge));
+                        blendedTemperature,
+                        blendedHumidity,
+                        blendedHumidity));
                     biomeColors.Add(new Vector4(
-                        sample.BiomeColor.r,
-                        sample.BiomeColor.g,
-                        sample.BiomeColor.b,
+                        blendedBiomeColor.r,
+                        blendedBiomeColor.g,
+                        blendedBiomeColor.b,
                         1f));
+                    float wetlandProbability = Mathf.Clamp01(Mathf.Max(
+                        Mathf.InverseLerp(0.42f, 0.78f, blendedHumidity) *
+                        Mathf.Max(blendedShore, riverbankBlend),
+                        neighborInfluence.WetlandWeight * hexNeighborInfluence));
+                    surfaceData.Add(new Vector4(
+                        blendedRidge,
+                        Mathf.Max(blendedHumidity, neighborInfluence.ForestWeight * hexNeighborInfluence),
+                        1f - blendedHumidity,
+                        wetlandProbability));
                     uvs.Add(new Vector2(
                         column / (float)segmentsX,
                         row / (float)segmentsZ));
@@ -2005,6 +2088,7 @@ namespace TerraIncognita.World
             mesh.SetUVs(0, uvs);
             mesh.SetUVs(1, climateData);
             mesh.SetUVs(2, biomeColors);
+            mesh.SetUVs(3, surfaceData);
             mesh.SetTriangles(triangles, 0, false);
             mesh.RecalculateBounds();
             return mesh;
@@ -2040,6 +2124,20 @@ namespace TerraIncognita.World
                     int column = nearestColumn + columnOffsetIndex;
                     column = (column % mapWidth + mapWidth) % mapWidth;
                     HexTile tile = tiles[column, row];
+                    if (tile.Terrain == ProceduralHexTerrain.Lake)
+                    {
+                        Vector3 lakeCenter = GetTileCenter(column, row, 0f);
+                        lakeCenter.x += Mathf.Round((wrappedWorldX - lakeCenter.x) / worldWidth) *
+                                        worldWidth;
+                        float lakeDistance = Vector2.Distance(
+                            new Vector2(wrappedWorldX, worldZ),
+                            new Vector2(lakeCenter.x, lakeCenter.z));
+                        float lakeShore = 1f - Mathf.SmoothStep(
+                            tileRadius * 0.72f,
+                            tileRadius * (0.95f + riverbankWidthInTileRadii * 0.5f),
+                            lakeDistance);
+                        blend = Mathf.Max(blend, lakeShore * 0.65f);
+                    }
                     if (!tile.HasRiver)
                         continue;
 
@@ -2221,6 +2319,9 @@ namespace TerraIncognita.World
             material.name = "Generated Hex Tile Boundary Overlay";
             material.hideFlags = HideFlags.DontSave;
             material.SetColor("_Color", hexBoundaryColor);
+            material.SetFloat(OverlayOpacityProperty, hexBoundaryOpacity);
+            material.SetFloat(OverlayFadeStartProperty, hexBoundaryFadeStart);
+            material.SetFloat(OverlayFadeEndProperty, Mathf.Max(hexBoundaryFadeEnd, hexBoundaryFadeStart + 1f));
             generatedMaterials.Add(material);
             return material;
         }
@@ -3041,7 +3142,203 @@ namespace TerraIncognita.World
             tileRadius = Mathf.Max(0.25f, tileRadius);
             renderSubdivisions = Mathf.Clamp(renderSubdivisions, 2, 10);
             biomeDomainWarpStrength = Mathf.Max(0f, biomeDomainWarpStrength);
-            riverbankWidthInTileRadii = Mathf.Clamp(riverbankWidthInTileRadii, 0.1f, 0.5f);
+            hexNeighborInfluence = Mathf.Clamp01(hexNeighborInfluence);
+            hexBlendRadiusInTileRadii = Mathf.Clamp(hexBlendRadiusInTileRadii, 0.6f, 2f);
+            riverbankWidthInTileRadii = Mathf.Clamp(riverbankWidthInTileRadii, 0.08f, 0.5f);
+            hexBoundaryFadeEnd = Mathf.Max(hexBoundaryFadeEnd, hexBoundaryFadeStart + 1f);
+            if (Application.isPlaying && loadedChunks.Count > 0)
+            {
+                RefreshChunkMaterialProperties();
+            }
+        }
+
+        private void ApplyTerrainBlendProperties(MaterialPropertyBlock properties)
+        {
+            properties.SetFloat(BiomeBlendWidthProperty, biomeBlendWidth);
+            properties.SetFloat(ClimateBiomeBlendWidthProperty, climateBiomeBlendWidth);
+            properties.SetFloat(BiomeBoundaryNoiseScaleProperty, biomeBoundaryNoiseScale);
+            properties.SetFloat(BiomeBoundaryNoiseStrengthProperty, biomeBoundaryNoiseStrength);
+            properties.SetFloat(SlopeStartProperty, slopeStart);
+            properties.SetFloat(SlopeEndProperty, slopeEnd);
+            properties.SetFloat(RockHeightStartProperty, rockHeightStart);
+            properties.SetFloat(RockHeightBlendProperty, rockHeightBlend);
+            properties.SetFloat(SnowHeightProperty, snowHeight);
+            properties.SetFloat(SnowHeightFadeProperty, snowHeightFade);
+            properties.SetFloat(RiverbankBlendStrengthProperty, riverbankBlendStrength);
+            properties.SetFloat(ShoreBlendProperty, shoreBlend);
+        }
+
+        private void RefreshChunkMaterialProperties()
+        {
+            var terrainProperties = new MaterialPropertyBlock();
+            terrainProperties.SetFloat(WorldWidthProperty, worldWidth);
+            if (overrideMaterialBlendSettings)
+            {
+                ApplyTerrainBlendProperties(terrainProperties);
+            }
+
+            foreach (GameObject chunkObject in loadedChunks.Values)
+            {
+                MeshRenderer[] renderers = chunkObject.GetComponentsInChildren<MeshRenderer>();
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    MeshRenderer renderer = renderers[i];
+                    if (renderer.gameObject.name == "Smooth Terrain")
+                    {
+                        renderer.SetPropertyBlock(terrainProperties);
+                    }
+                    else if (renderer.gameObject.name == "Hex Tile Boundaries")
+                    {
+                        renderer.enabled = showHexGridOverlay;
+                        Material mat = renderer.sharedMaterial;
+                        if (mat != null)
+                        {
+                            mat.SetColor("_Color", hexBoundaryColor);
+                            mat.SetFloat(OverlayOpacityProperty, hexBoundaryOpacity);
+                            mat.SetFloat(OverlayFadeStartProperty, hexBoundaryFadeStart);
+                            mat.SetFloat(OverlayFadeEndProperty, Mathf.Max(hexBoundaryFadeEnd, hexBoundaryFadeStart + 1f));
+                        }
+                    }
+                }
+            }
+        }
+
+        private HexBiomeInfluence SampleHexBiomeInfluence(
+            float worldX,
+            float worldZ,
+            TerrainSample fallback)
+        {
+            if (tiles == null || mapWidth <= 0 || mapHeight <= 0)
+            {
+                return new HexBiomeInfluence(
+                    fallback.Temperature,
+                    fallback.Humidity,
+                    fallback.Ridge,
+                    fallback.BeachBlend,
+                    0f,
+                    0f,
+                    fallback.BiomeColor);
+            }
+
+            float wrappedWorldX =
+                Mathf.Repeat(worldX + worldWidth * 0.5f, worldWidth) -
+                worldWidth * 0.5f;
+            float centerZ = 1.5f * tileRadius * (mapHeight - 1) * 0.5f;
+            int nearestRow = Mathf.RoundToInt(
+                (worldZ + centerZ) / (1.5f * tileRadius));
+            float centerX = wrappedWorldX + worldWidth * 0.5f;
+            float horizontalSpacing = Mathf.Sqrt(3f) * tileRadius;
+            float influenceRadius = Mathf.Max(0.6f, hexBlendRadiusInTileRadii) * tileRadius;
+
+            float totalWeight = 0f;
+            float tempSum = 0f;
+            float humidSum = 0f;
+            float ridgeSum = 0f;
+            float shoreSum = 0f;
+            float wetlandSum = 0f;
+            float forestSum = 0f;
+            Color colorSum = Color.black;
+
+            for (int row = Mathf.Max(0, nearestRow - 2);
+                 row <= Mathf.Min(mapHeight - 1, nearestRow + 2);
+                 row++)
+            {
+                float columnOffset = row % 2 == 0 ? 0f : 0.5f;
+                int nearestColumn = Mathf.RoundToInt(
+                    centerX / horizontalSpacing - columnOffset);
+                for (int columnOffsetIndex = -2;
+                     columnOffsetIndex <= 2;
+                     columnOffsetIndex++)
+                {
+                    int column = (nearestColumn + columnOffsetIndex % mapWidth + mapWidth) % mapWidth;
+                    Vector3 tileCenter = GetTileCenter(column, row, 0f);
+                    float dx = Mathf.Abs(wrappedWorldX - tileCenter.x);
+                    dx = Mathf.Min(dx, worldWidth - dx);
+                    float dz = worldZ - tileCenter.z;
+                    float dist = Mathf.Sqrt(dx * dx + dz * dz);
+                    if (dist >= influenceRadius)
+                        continue;
+
+                    float normalized = 1f - dist / influenceRadius;
+                    float weight = normalized * normalized * (3f - 2f * normalized);
+                    if (weight <= 0.0001f)
+                        continue;
+
+                    HexTile tile = tiles[column, row];
+                    totalWeight += weight;
+                    tempSum += tile.Temperature * weight;
+                    humidSum += tile.Humidity * weight;
+                    ridgeSum += GetTileRidgeHint(tile.Terrain) * weight;
+                    shoreSum += (tile.Terrain == ProceduralHexTerrain.Coast ||
+                                 tile.Terrain == ProceduralHexTerrain.Lake ? 1f : 0f) * weight;
+                    wetlandSum += (tile.Feature == ProceduralHexFeature.Marsh ||
+                                   tile.Terrain == ProceduralHexTerrain.Lake ? 1f : 0f) * weight;
+                    forestSum += (tile.Feature == ProceduralHexFeature.Forest ||
+                                  tile.Feature == ProceduralHexFeature.Jungle ? 1f : 0f) * weight;
+                    colorSum += GetTerrainColor(tile.Terrain) * weight;
+                }
+            }
+
+            if (totalWeight <= 0.0001f)
+            {
+                return new HexBiomeInfluence(
+                    fallback.Temperature,
+                    fallback.Humidity,
+                    fallback.Ridge,
+                    fallback.BeachBlend,
+                    0f,
+                    0f,
+                    fallback.BiomeColor);
+            }
+
+            float invWeight = 1f / totalWeight;
+            return new HexBiomeInfluence(
+                tempSum * invWeight,
+                humidSum * invWeight,
+                ridgeSum * invWeight,
+                shoreSum * invWeight,
+                wetlandSum * invWeight,
+                forestSum * invWeight,
+                colorSum * invWeight);
+        }
+
+        private static float GetTileRidgeHint(ProceduralHexTerrain terrain)
+        {
+            switch (terrain)
+            {
+                case ProceduralHexTerrain.Mountain: return 0.92f;
+                case ProceduralHexTerrain.Hills: return 0.75f;
+                default: return 0.25f;
+            }
+        }
+
+        private readonly struct HexBiomeInfluence
+        {
+            public readonly float Temperature;
+            public readonly float Humidity;
+            public readonly float Ridge;
+            public readonly float ShoreBlend;
+            public readonly float WetlandWeight;
+            public readonly float ForestWeight;
+            public readonly Color BiomeColor;
+
+            public HexBiomeInfluence(
+                float temperature,
+                float humidity,
+                float ridge,
+                float shoreBlend,
+                float wetlandWeight,
+                float forestWeight,
+                Color biomeColor)
+            {
+                Temperature = temperature;
+                Humidity = humidity;
+                Ridge = ridge;
+                ShoreBlend = shoreBlend;
+                WetlandWeight = wetlandWeight;
+                ForestWeight = forestWeight;
+                BiomeColor = biomeColor;
+            }
         }
 
         private readonly struct TerrainSample
@@ -3108,6 +3405,7 @@ namespace TerraIncognita.World
             private readonly Vector4[] uv0;
             private readonly Vector4[] uv1;
             private readonly Vector4[] uv2;
+            private readonly Vector4[] uv3;
             private readonly int[] triangles;
 
             public ChunkLayerMeshData(
@@ -3118,6 +3416,7 @@ namespace TerraIncognita.World
                 Vector4[] uv0,
                 Vector4[] uv1,
                 Vector4[] uv2,
+                Vector4[] uv3,
                 int[] triangles)
             {
                 Layer = layer;
@@ -3127,6 +3426,7 @@ namespace TerraIncognita.World
                 this.uv0 = uv0;
                 this.uv1 = uv1;
                 this.uv2 = uv2;
+                this.uv3 = uv3;
                 this.triangles = triangles;
             }
 
@@ -3153,6 +3453,8 @@ namespace TerraIncognita.World
                     mesh.SetUVs(1, new List<Vector4>(uv1));
                 if (uv2.Length > 0)
                     mesh.SetUVs(2, new List<Vector4>(uv2));
+                if (uv3.Length > 0)
+                    mesh.SetUVs(3, new List<Vector4>(uv3));
                 mesh.SetTriangles(triangles, 0, false);
                 mesh.RecalculateBounds();
                 return mesh;
@@ -3167,12 +3469,14 @@ namespace TerraIncognita.World
             private readonly bool hasUv0;
             private readonly bool hasUv1;
             private readonly bool hasUv2;
+            private readonly bool hasUv3;
             private readonly List<Vector3> vertices = new List<Vector3>();
             private readonly List<Vector3> normals = new List<Vector3>();
             private readonly List<Color> colors = new List<Color>();
             private readonly List<Vector4> uv0 = new List<Vector4>();
             private readonly List<Vector4> uv1 = new List<Vector4>();
             private readonly List<Vector4> uv2 = new List<Vector4>();
+            private readonly List<Vector4> uv3 = new List<Vector4>();
             private readonly List<int> triangles = new List<int>();
 
             public ChunkMeshBuilder(
@@ -3181,7 +3485,8 @@ namespace TerraIncognita.World
                 bool hasColors,
                 bool hasUv0,
                 bool hasUv1,
-                bool hasUv2)
+                bool hasUv2,
+                bool hasUv3)
             {
                 this.layer = layer;
                 this.hasNormals = hasNormals;
@@ -3189,6 +3494,7 @@ namespace TerraIncognita.World
                 this.hasUv0 = hasUv0;
                 this.hasUv1 = hasUv1;
                 this.hasUv2 = hasUv2;
+                this.hasUv3 = hasUv3;
             }
 
             public void AddTriangle(
@@ -3210,12 +3516,15 @@ namespace TerraIncognita.World
                 Vector4 firstUv2,
                 Vector4 secondUv2,
                 Vector4 thirdUv2,
+                Vector4 firstUv3,
+                Vector4 secondUv3,
+                Vector4 thirdUv3,
                 float wrapOffset)
             {
                 int firstIndex = vertices.Count;
-                AddVertex(firstVertex, firstNormal, firstColor, firstUv0, firstUv1, firstUv2, wrapOffset);
-                AddVertex(secondVertex, secondNormal, secondColor, secondUv0, secondUv1, secondUv2, wrapOffset);
-                AddVertex(thirdVertex, thirdNormal, thirdColor, thirdUv0, thirdUv1, thirdUv2, wrapOffset);
+                AddVertex(firstVertex, firstNormal, firstColor, firstUv0, firstUv1, firstUv2, firstUv3, wrapOffset);
+                AddVertex(secondVertex, secondNormal, secondColor, secondUv0, secondUv1, secondUv2, secondUv3, wrapOffset);
+                AddVertex(thirdVertex, thirdNormal, thirdColor, thirdUv0, thirdUv1, thirdUv2, thirdUv3, wrapOffset);
                 triangles.Add(firstIndex);
                 triangles.Add(firstIndex + 1);
                 triangles.Add(firstIndex + 2);
@@ -3231,6 +3540,7 @@ namespace TerraIncognita.World
                     hasUv0 ? uv0.ToArray() : Array.Empty<Vector4>(),
                     hasUv1 ? uv1.ToArray() : Array.Empty<Vector4>(),
                     hasUv2 ? uv2.ToArray() : Array.Empty<Vector4>(),
+                    hasUv3 ? uv3.ToArray() : Array.Empty<Vector4>(),
                     triangles.ToArray());
             }
 
@@ -3241,6 +3551,7 @@ namespace TerraIncognita.World
                 Vector4 firstUv,
                 Vector4 secondUv,
                 Vector4 thirdUv,
+                Vector4 fourthUv,
                 float wrapOffset)
             {
                 vertex.x += wrapOffset;
@@ -3250,6 +3561,7 @@ namespace TerraIncognita.World
                 if (hasUv0) uv0.Add(firstUv);
                 if (hasUv1) uv1.Add(secondUv);
                 if (hasUv2) uv2.Add(thirdUv);
+                if (hasUv3) uv3.Add(fourthUv);
             }
         }
 

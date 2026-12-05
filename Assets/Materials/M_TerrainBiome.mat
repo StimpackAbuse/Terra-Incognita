@@ -24,9 +24,106 @@ Material:
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _GrasslandTex:
+        m_Texture: {fileID: 2800000, guid: 83bde2f60547ce043b910de5170596b4, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BiomeAtlas:
+        m_Texture: {fileID: 2800000, guid: 34fae54463cd4978b6f0c3038c35d295, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BorealForestTex:
+        m_Texture: {fileID: 2800000, guid: f65a3ae56fe642ffab395a08c76f94fc, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _DesertTex:
+        m_Texture: {fileID: 2800000, guid: 2f8177c2a7f44adc81cff043cea1fb8a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MountainRockTex:
+        m_Texture: {fileID: 2800000, guid: a8079985a3c21bc4ca38aeff214cfd93, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RainforestTex:
+        m_Texture: {fileID: 2800000, guid: b72b9d5f05924073a5d21a15500fd24b, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SavannaTex:
+        m_Texture: {fileID: 2800000, guid: a3c5fea77cb64f46b688809e53f2c4fa, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _TemperateForestTex:
+        m_Texture: {fileID: 2800000, guid: b440878d980946fd91b087816870b459, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _TundraTex:
+        m_Texture: {fileID: 2800000, guid: a269f96204e34ae4975f78f6be203f8b, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _WetlandTex:
+        m_Texture: {fileID: 2800000, guid: c0ca291a4ebc414c8b915786fe0be5d0, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _PlainsTex:
+        m_Texture: {fileID: 2800000, guid: 21c2f158353a32244b3cae1778a15f3d, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RockyHillsTex:
+        m_Texture: {fileID: 2800000, guid: de7bf7265a2d81e4d867da2c42df3596, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SandCoastTex:
+        m_Texture: {fileID: 2800000, guid: 69e838c8c993bd444a495684cb0af8d0, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SnowTex:
+        m_Texture: {fileID: 2800000, guid: f36e99a73af22b04ba58031efaf54e77, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _WetRiverbankTex:
+        m_Texture: {fileID: 2800000, guid: bf149c7a64b176949ba41e19c1374d6c, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
-    m_Floats: []
-    m_Colors: []
+    m_Floats:
+    - _BiomeBlendWidth: 0.22
+    - _ClimateBiomeBlendWidth: 0.8
+    - _BiomeBoundaryNoiseScale: 24
+    - _BiomeBoundaryNoiseStrength: 0.38
+    - _BiomeDebugView: 0
+    - _BiomeTextureScale: 0.08
+    - _BumpStrength: 0.15
+    - _CoastalSnowSuppression: 0.95
+    - _ContourInterval: 8
+    - _ContourStrength: 0
+    - _Cull: 2
+    - _DetailScale: 4.5
+    - _DetailStrength: 0.04
+    - _DrySmoothness: 0.12
+    - _NoiseScale: 24
+    - _NoiseStrength: 0.08
+    - _OcclusionStrength: 0.18
+    - _PlainsBoundaryScale: 28
+    - _PlainsBoundaryStrength: 0.2
+    - _RiverbankBlendStrength: 0.22
+    - _RockHeightBlend: 0.7
+    - _RockHeightStart: 0.45
+    - _ShoreBlend: 0.9
+    - _SlopeEnd: 0.68
+    - _SlopeStart: 0.24
+    - _SnowHeight: 0.72
+    - _SnowHeightFade: 0.48
+    - _SnowTempEnd: 0.45
+    - _SnowTempStart: 0.18
+    - _WetSmoothness: 0.42
+    - _WetnessStrength: 0.65
+    - _WorldWidth: 1024
+    m_Colors:
+    - _Level1Color: {r: 1, g: 1, b: 1, a: 1}
+    - _RiverColor: {r: 1, g: 1, b: 1, a: 1}
+    - _RockColor: {r: 1, g: 1, b: 1, a: 1}
+    - _SandColor: {r: 1, g: 1, b: 1, a: 1}
+    - _SnowColor: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

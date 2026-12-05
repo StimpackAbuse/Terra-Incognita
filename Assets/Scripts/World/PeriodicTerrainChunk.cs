@@ -16,6 +16,7 @@ namespace TerraIncognita.World
         private static readonly List<Vector3> LandNormals = new List<Vector3>();
         private static readonly List<Vector2> LandUvs = new List<Vector2>();
         private static readonly List<Vector4> TerrainClimateData = new List<Vector4>();
+        private static readonly List<Vector4> TerrainSurfaceData = new List<Vector4>();
         private static readonly List<Vector4> TerrainBiomeColors = new List<Vector4>();
         private static readonly List<int> LandTriangles = new List<int>();
         private static readonly int WorldWidthProperty = Shader.PropertyToID("_WorldWidth");
@@ -230,12 +231,16 @@ namespace TerraIncognita.World
 
             terrainMesh.Clear(true);
             TerrainClimateData.Clear();
+            TerrainSurfaceData.Clear();
             TerrainBiomeColors.Clear();
             TerrainClimateData.Capacity = Mathf.Max(
                 TerrainClimateData.Capacity,
                 terrainVertices.Length);
             TerrainBiomeColors.Capacity = Mathf.Max(
                 TerrainBiomeColors.Capacity,
+                terrainVertices.Length);
+            TerrainSurfaceData.Capacity = Mathf.Max(
+                TerrainSurfaceData.Capacity,
                 terrainVertices.Length);
             for (int i = 0; i < terrainVertices.Length; i++)
             {
@@ -247,6 +252,7 @@ namespace TerraIncognita.World
                     position.y,
                     0f);
                 TerrainClimateData.Add(climateData.ToClimateVector());
+                TerrainSurfaceData.Add(climateData.ToSurfaceVector());
                 TerrainBiomeColors.Add(climateData.ToBiomeColorVector());
                 float beachBlend = 1f - Mathf.InverseLerp(
                     seaLevel,
@@ -267,6 +273,7 @@ namespace TerraIncognita.World
             terrainMesh.colors = terrainColors;
             terrainMesh.SetUVs(1, TerrainClimateData);
             terrainMesh.SetUVs(2, TerrainBiomeColors);
+            terrainMesh.SetUVs(3, TerrainSurfaceData);
             terrainMesh.triangles = terrainTriangles;
             terrainMesh.RecalculateBounds();
         }
