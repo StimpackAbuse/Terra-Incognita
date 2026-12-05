@@ -28,6 +28,7 @@ namespace TerraIncognita.Unit
         private NavMeshAgent agent;
         private Unit unit, lastTarget, currentTarget;
         private PeriodicTerrainWorld periodicWorld;
+        private ProceduralHexWorld hexWorld;
 
         // 폴백 이동 제어 변수
         private bool isFallbackMoving, patrolMovingToEnd;
@@ -53,6 +54,24 @@ namespace TerraIncognita.Unit
             agent = GetComponent<NavMeshAgent>();
             unit = GetComponent<Unit>();
             periodicWorld = FindFirstObjectByType<PeriodicTerrainWorld>();
+            hexWorld = FindFirstObjectByType<ProceduralHexWorld>();
+            if (hexWorld != null && periodicWorld == null)
+            {
+                Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
+                Camera targetCamera = Camera.main;
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    Transform visual = renderers[i].transform;
+                    if (visual == transform)
+                        continue;
+
+                    PeriodicHexWorldObject relativeObject =
+                        renderers[i].GetComponent<PeriodicHexWorldObject>();
+                    if (relativeObject == null)
+                        relativeObject = renderers[i].gameObject.AddComponent<PeriodicHexWorldObject>();
+                    relativeObject.Configure(hexWorld, targetCamera, transform, visual);
+                }
+            }
         }
 
         private void Start()
@@ -67,11 +86,11 @@ namespace TerraIncognita.Unit
 
             if (agent != null &&
                 agent.enabled &&
-                periodicWorld != null &&
-                periodicWorld.TryWrapAgent(agent))
+                HasWrappingWorld &&
+                TryWrapAgent(agent))
             {
                 lastDestination = new Vector3(float.NaN, float.NaN, float.NaN);
-                patrolStart = periodicWorld.GetNearestWrappedPosition(
+                patrolStart = GetNearestWrappedPosition(
                     transform.position,
                     patrolStart);
                 if (currentTarget != null)
@@ -82,20 +101,20 @@ namespace TerraIncognita.Unit
                     SetMovementDestination(commandDestination, true);
             }
             else if ((agent == null || !agent.enabled || !agent.isOnNavMesh) &&
-                     periodicWorld != null)
+                     HasWrappingWorld)
             {
                 Vector3 wrappedPosition = transform.position;
-                if (periodicWorld.TryWrapPosition(ref wrappedPosition))
+                if (TryWrapPosition(ref wrappedPosition))
                 {
                     transform.position = wrappedPosition;
-                    patrolStart = periodicWorld.GetNearestWrappedPosition(
+                    patrolStart = GetNearestWrappedPosition(
                         transform.position,
                         patrolStart);
                     if (currentCommand == UnitCommand.Move ||
                         currentCommand == UnitCommand.AttackMove ||
                         currentCommand == UnitCommand.Patrol)
                     {
-                        fallbackTargetPosition = periodicWorld.GetNearestWrappedPosition(
+                        fallbackTargetPosition = GetNearestWrappedPosition(
                             transform.position,
                             commandDestination);
                         fallbackTargetPosition.y = transform.position.y;
@@ -306,8 +325,8 @@ namespace TerraIncognita.Unit
 
         private float HorizontalDistance(Vector3 first, Vector3 second)
         {
-            if (periodicWorld != null)
-                second = periodicWorld.GetNearestWrappedPosition(first, second);
+            if (HasWrappingWorld)
+                second = GetNearestWrappedPosition(first, second);
             first.y = 0f;
             second.y = 0f;
             return Vector3.Distance(first, second);
@@ -449,8 +468,8 @@ namespace TerraIncognita.Unit
                 return;
 
             lastDestination = destination;
-            Vector3 navigationDestination = periodicWorld != null
-                ? periodicWorld.GetNearestWrappedPosition(transform.position, destination)
+            Vector3 navigationDestination = HasWrappingWorld
+                ? GetNearestWrappedPosition(transform.position, destination)
                 : destination;
             // 1. NavMeshAgent가 NavMesh 위에 유효하게 배치되어 있는지 확인
             if (agent != null)
@@ -504,10 +523,33 @@ namespace TerraIncognita.Unit
 
         private float GetWorldDistance(Vector3 first, Vector3 second)
         {
-            Vector3 nearest = periodicWorld != null
-                ? periodicWorld.GetNearestWrappedPosition(first, second)
+            Vector3 nearest = HasWrappingWorld
+                ? GetNearestWrappedPosition(first, second)
                 : second;
             return Vector3.Distance(first, nearest);
+        }
+
+        private bool HasWrappingWorld => periodicWorld != null || hexWorld != null;
+
+        private Vector3 GetNearestWrappedPosition(Vector3 origin, Vector3 destination)
+        {
+            return periodicWorld != null
+                ? periodicWorld.GetNearestWrappedPosition(origin, destination)
+                : hexWorld.GetNearestWrappedPosition(origin, destination);
+        }
+
+        private bool TryWrapPosition(ref Vector3 position)
+        {
+            return periodicWorld != null
+                ? periodicWorld.TryWrapPosition(ref position)
+                : hexWorld.TryWrapPosition(ref position);
+        }
+
+        private bool TryWrapAgent(NavMeshAgent targetAgent)
+        {
+            return periodicWorld != null
+                ? periodicWorld.TryWrapAgent(targetAgent)
+                : hexWorld.TryWrapAgent(targetAgent);
         }
 
         private void UpdateFallbackMovement()

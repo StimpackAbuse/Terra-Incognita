@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using TerraIncognita.Core;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.Rendering;
 
 namespace TerraIncognita.World
@@ -55,6 +56,7 @@ namespace TerraIncognita.World
         Marine
     }
 
+    [DefaultExecutionOrder(100)]
     [DisallowMultipleComponent]
     public sealed class ProceduralHexWorld : MonoBehaviour
     {
@@ -82,8 +84,21 @@ namespace TerraIncognita.World
         [SerializeField] private Material terrainMaterial;
         [SerializeField] private Material oceanMaterial;
 
+        [Header("Chunk Loading")]
+        [SerializeField] private Camera targetCamera;
+        [SerializeField, Min(4f)] private float chunkWorldSize = 32f;
+        [SerializeField, Min(0)] private int extraChunkMargin = 1;
+        [SerializeField, Min(1)] private int maxChunksPerFrame = 3;
+
         private readonly List<Mesh> generatedMeshes = new List<Mesh>();
         private readonly List<Material> generatedMaterials = new List<Material>();
+        private readonly Dictionary<Vector2Int, List<ChunkLayerMeshData>> chunkMeshData =
+            new Dictionary<Vector2Int, List<ChunkLayerMeshData>>();
+        private readonly Dictionary<Vector3Int, GameObject> loadedChunks =
+            new Dictionary<Vector3Int, GameObject>();
+        private readonly HashSet<Vector3Int> requiredChunks = new HashSet<Vector3Int>();
+        private readonly List<Vector3Int> chunksToCreate = new List<Vector3Int>();
+        private readonly List<Vector3Int> chunksToRemove = new List<Vector3Int>();
         private HexTile[,] tiles;
         private bool[,] forcedOceanTiles;
         private Transform generatedRoot;
@@ -105,6 +120,11 @@ namespace TerraIncognita.World
         private float northernLandScoreBias;
         private float southernLandScoreBias;
         private Vector3[] startPositions = Array.Empty<Vector3>();
+        private int chunkCountX;
+        private int chunkCountZ;
+        private float actualChunkWidth;
+        private float actualChunkDepth;
+        private float nextWrapDiagnosticTime;
 
         public float WorldWidth => mapWidth > 0
             ? mapWidth * Mathf.Sqrt(3f) * tileRadius
@@ -125,6 +145,12 @@ namespace TerraIncognita.World
         {
             if (generateOnStart)
                 GenerateWorld();
+        }
+
+        private void LateUpdate()
+        {
+            if (generatedRoot != null)
+                UpdateLoadedChunks();
         }
 
         [ContextMenu("Generate World")]
@@ -182,6 +208,73 @@ namespace TerraIncognita.World
             Vector3 center = GetTileCenter(column, row, 0f);
             center.y = GetSurfaceHeight(center.x, center.z);
             return center;
+        }
+
+        public Vector3 GetNearestWrappedPosition(Vector3 origin, Vector3 destination)
+        {
+            float width = WorldWidth;
+            if (width <= 0f)
+                return destination;
+
+            float halfWidth = width * 0.5f;
+            float deltaX = Mathf.Repeat(
+                destination.x - origin.x + halfWidth,
+                width) - halfWidth;
+            destination.x = origin.x + deltaX;
+            return destination;
+        }
+
+        public bool TryWrapPosition(ref Vector3 position)
+        {
+            float width = WorldWidth;
+            if (width <= 0f)
+                return false;
+
+            float halfWidth = width * 0.5f;
+            float wrappedX = Mathf.Repeat(position.x + halfWidth, width) - halfWidth;
+            if (Mathf.Approximately(position.x, wrappedX))
+                return false;
+
+            position.x = wrappedX;
+            return true;
+        }
+
+        public bool TryWrapAgent(NavMeshAgent agent)
+        {
+            if (agent == null || !agent.enabled)
+                return false;
+
+            Vector3 wrappedPosition = agent.transform.position;
+            if (!TryWrapPosition(ref wrappedPosition))
+                return false;
+
+            if (!NavMesh.SamplePosition(
+                    wrappedPosition,
+                    out NavMeshHit hit,
+                    Mathf.Max(2f, agent.radius * 2f),
+                    agent.areaMask))
+            {
+                LogWrapDiagnostic($"Could not wrap {agent.name}: no nearby NavMesh.", agent);
+                return false;
+            }
+
+            Vector3 agentPosition = hit.position + Vector3.up * agent.baseOffset;
+            if (!agent.Warp(agentPosition))
+            {
+                LogWrapDiagnostic($"NavMeshAgent.Warp failed for {agent.name}.", agent);
+                return false;
+            }
+
+            return true;
+        }
+
+        private void LogWrapDiagnostic(string message, NavMeshAgent agent)
+        {
+            if (Time.time < nextWrapDiagnosticTime)
+                return;
+
+            nextWrapDiagnosticTime = Time.time + 1f;
+            Debug.LogWarning($"[ProceduralHexWorld] {message}", agent);
         }
 
         public float GetSurfaceHeight(float worldX, float worldZ)
@@ -1542,50 +1635,242 @@ namespace TerraIncognita.World
             AddMeshLayer(layers, "Rivers", riverBuilder, new Color(0.12f, 0.58f, 0.86f));
             AddMeshLayer(layers, "Starting Locations", startBuilder, new Color(1f, 0.72f, 0.16f));
 
-            int copyRadius = GetWorldCopyRadius();
-            for (int copyIndex = -copyRadius; copyIndex <= copyRadius; copyIndex++)
+            if (targetCamera == null)
+                targetCamera = Camera.main;
+            chunkWorldSize = Mathf.Max(4f, chunkWorldSize);
+            maxChunksPerFrame = Mathf.Max(1, maxChunksPerFrame);
+            extraChunkMargin = Mathf.Max(0, extraChunkMargin);
+            BuildChunkMeshData(layers);
+            UpdateLoadedChunks();
+        }
+
+        private void BuildChunkMeshData(List<MeshLayer> layers)
+        {
+            chunkMeshData.Clear();
+            chunkCountX = Mathf.Max(1, Mathf.CeilToInt(worldWidth / chunkWorldSize));
+            chunkCountZ = Mathf.Max(1, Mathf.CeilToInt(mapDepth / chunkWorldSize));
+            actualChunkWidth = worldWidth / chunkCountX;
+            actualChunkDepth = mapDepth / chunkCountZ;
+
+            for (int layerIndex = 0; layerIndex < layers.Count; layerIndex++)
             {
-                var worldCopy = new GameObject(
-                    $"World Copy {copyIndex + copyRadius + 1}").transform;
-                worldCopy.SetParent(generatedRoot, false);
-                worldCopy.localPosition = Vector3.right * (copyIndex * worldWidth);
+                MeshLayer layer = layers[layerIndex];
+                Mesh mesh = layer.Mesh;
+                var uv0 = new List<Vector4>();
+                var uv1 = new List<Vector4>();
+                var uv2 = new List<Vector4>();
+                mesh.GetUVs(0, uv0);
+                mesh.GetUVs(1, uv1);
+                mesh.GetUVs(2, uv2);
+                Vector3[] sourceVertices = mesh.vertices;
+                Vector3[] sourceNormals = mesh.normals;
+                Color[] sourceColors = mesh.colors;
+                int[] sourceTriangles = mesh.GetTriangles(0);
+                var layerChunks = new Dictionary<Vector2Int, ChunkMeshBuilder>();
 
-                for (int layerIndex = 0; layerIndex < layers.Count; layerIndex++)
+                for (int triangleIndex = 0; triangleIndex < sourceTriangles.Length; triangleIndex += 3)
                 {
-                    MeshLayer layer = layers[layerIndex];
-                    var layerObject = new GameObject(layer.Name);
-                    layerObject.transform.SetParent(worldCopy, false);
-                    layerObject.AddComponent<MeshFilter>().sharedMesh = layer.Mesh;
-                    MeshRenderer renderer = layerObject.AddComponent<MeshRenderer>();
-                    renderer.sharedMaterial = layer.Material;
-                    renderer.shadowCastingMode = layer.IsOcean
-                        ? ShadowCastingMode.Off
-                        : ShadowCastingMode.On;
-                    renderer.receiveShadows = !layer.IsOcean;
-
-                    if (layer.UsesPeriodicTerrainShader)
+                    int first = sourceTriangles[triangleIndex];
+                    int second = sourceTriangles[triangleIndex + 1];
+                    int third = sourceTriangles[triangleIndex + 2];
+                    Vector3 center = (sourceVertices[first] +
+                                      sourceVertices[second] +
+                                      sourceVertices[third]) / 3f;
+                    float wrappedCenterX = Mathf.Repeat(
+                        center.x + worldWidth * 0.5f,
+                        worldWidth) - worldWidth * 0.5f;
+                    float wrapOffset = wrappedCenterX - center.x;
+                    int chunkX = Mathf.Clamp(
+                        Mathf.FloorToInt((wrappedCenterX + worldWidth * 0.5f) / actualChunkWidth),
+                        0,
+                        chunkCountX - 1);
+                    int chunkZ = Mathf.Clamp(
+                        Mathf.FloorToInt((center.z + mapDepth * 0.5f) / actualChunkDepth),
+                        0,
+                        chunkCountZ - 1);
+                    var key = new Vector2Int(chunkX, chunkZ);
+                    if (!layerChunks.TryGetValue(key, out ChunkMeshBuilder builder))
                     {
-                        var properties = new MaterialPropertyBlock();
-                        properties.SetFloat(WorldWidthProperty, worldWidth);
-                        renderer.SetPropertyBlock(properties);
+                        builder = new ChunkMeshBuilder(layer, sourceNormals.Length > 0,
+                            sourceColors.Length > 0, uv0.Count == sourceVertices.Length,
+                            uv1.Count == sourceVertices.Length, uv2.Count == sourceVertices.Length);
+                        layerChunks.Add(key, builder);
                     }
+
+                    builder.AddTriangle(
+                        sourceVertices[first], sourceVertices[second], sourceVertices[third],
+                        GetArrayValue(sourceNormals, first), GetArrayValue(sourceNormals, second),
+                        GetArrayValue(sourceNormals, third), GetArrayValue(sourceColors, first),
+                        GetArrayValue(sourceColors, second), GetArrayValue(sourceColors, third),
+                        GetArrayValue(uv0, first), GetArrayValue(uv0, second),
+                        GetArrayValue(uv0, third), GetArrayValue(uv1, first),
+                        GetArrayValue(uv1, second), GetArrayValue(uv1, third),
+                        GetArrayValue(uv2, first), GetArrayValue(uv2, second),
+                        GetArrayValue(uv2, third), wrapOffset);
                 }
+
+                foreach (KeyValuePair<Vector2Int, ChunkMeshBuilder> entry in layerChunks)
+                {
+                    if (!chunkMeshData.TryGetValue(entry.Key, out List<ChunkLayerMeshData> chunkLayers))
+                    {
+                        chunkLayers = new List<ChunkLayerMeshData>();
+                        chunkMeshData.Add(entry.Key, chunkLayers);
+                    }
+                    chunkLayers.Add(entry.Value.Build());
+                }
+
+                generatedMeshes.Remove(mesh);
+                DestroyOwnedObject(mesh);
             }
         }
 
-        private int GetWorldCopyRadius()
+        private static T GetArrayValue<T>(IList<T> values, int index)
         {
-            Camera mapCamera = Camera.main;
-            if (mapCamera == null || !mapCamera.orthographic)
-                return 1;
+            return values != null && index < values.Count ? values[index] : default;
+        }
 
-            ProceduralHexCameraController cameraController =
-                mapCamera.GetComponent<ProceduralHexCameraController>();
-            float maximumZoom = cameraController != null
-                ? cameraController.MaximumZoom
-                : mapCamera.orthographicSize;
-            float halfViewWidth = maximumZoom * mapCamera.aspect;
-            return Mathf.Max(1, Mathf.CeilToInt(halfViewWidth / worldWidth) + 1);
+        private void UpdateLoadedChunks()
+        {
+            if (chunkMeshData.Count == 0)
+                return;
+            if (targetCamera == null)
+                targetCamera = Camera.main;
+            if (targetCamera == null)
+                return;
+
+            float viewDown = Mathf.Abs(Vector3.Dot(targetCamera.transform.forward, Vector3.down));
+            float halfHeight = targetCamera.orthographic
+                ? targetCamera.orthographicSize
+                : targetCamera.transform.position.y * 0.5f;
+            float halfDepth = halfHeight / Mathf.Max(0.25f, viewDown);
+            float halfWidth = halfHeight * targetCamera.aspect + halfDepth *
+                Mathf.Abs(targetCamera.transform.forward.x);
+            Vector3 cameraPosition = targetCamera.transform.position;
+            float margin = chunkWorldSize * (extraChunkMargin + 1);
+            float minX = cameraPosition.x - halfWidth - margin;
+            float maxX = cameraPosition.x + halfWidth + margin;
+            float minZ = cameraPosition.z - halfDepth - margin;
+            float maxZ = cameraPosition.z + halfDepth + margin;
+
+            requiredChunks.Clear();
+            int firstCopy = Mathf.FloorToInt((minX + worldWidth * 0.5f) / worldWidth) - 1;
+            int lastCopy = Mathf.FloorToInt((maxX + worldWidth * 0.5f) / worldWidth) + 1;
+            int minChunkZ = Mathf.Max(
+                0,
+                Mathf.FloorToInt((minZ + mapDepth * 0.5f) / actualChunkDepth));
+            int maxChunkZ = Mathf.Min(
+                chunkCountZ - 1,
+                Mathf.FloorToInt((maxZ + mapDepth * 0.5f) / actualChunkDepth));
+            for (int copy = firstCopy; copy <= lastCopy; copy++)
+            {
+                float localMinX = minX - copy * worldWidth;
+                float localMaxX = maxX - copy * worldWidth;
+                if (localMaxX < -worldWidth * 0.5f || localMinX > worldWidth * 0.5f)
+                    continue;
+
+                int minChunkX = Mathf.Max(
+                    0,
+                    Mathf.FloorToInt((localMinX + worldWidth * 0.5f) / actualChunkWidth));
+                int maxChunkX = Mathf.Min(
+                    chunkCountX - 1,
+                    Mathf.FloorToInt((localMaxX + worldWidth * 0.5f) / actualChunkWidth));
+                for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++)
+                {
+                    for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++)
+                    {
+                        Vector2Int key = new Vector2Int(chunkX, chunkZ);
+                        if (chunkMeshData.ContainsKey(key))
+                            requiredChunks.Add(new Vector3Int(copy, chunkX, chunkZ));
+                    }
+                }
+            }
+
+            chunksToCreate.Clear();
+            foreach (Vector3Int key in requiredChunks)
+            {
+                if (!loadedChunks.ContainsKey(key))
+                    chunksToCreate.Add(key);
+            }
+            chunksToCreate.Sort((first, second) =>
+            {
+                Vector3 firstCenter = GetChunkCenter(first);
+                Vector3 secondCenter = GetChunkCenter(second);
+                return (firstCenter - cameraPosition).sqrMagnitude.CompareTo(
+                    (secondCenter - cameraPosition).sqrMagnitude);
+            });
+
+            int createCount = Mathf.Min(maxChunksPerFrame, chunksToCreate.Count);
+            for (int index = 0; index < createCount; index++)
+                LoadChunk(chunksToCreate[index]);
+
+            chunksToRemove.Clear();
+            if (createCount == chunksToCreate.Count)
+            {
+                foreach (KeyValuePair<Vector3Int, GameObject> entry in loadedChunks)
+                {
+                    if (!requiredChunks.Contains(entry.Key))
+                        chunksToRemove.Add(entry.Key);
+                }
+            }
+            for (int index = 0; index < chunksToRemove.Count; index++)
+                UnloadChunk(chunksToRemove[index]);
+        }
+
+        private Vector3 GetChunkCenter(Vector3Int key)
+        {
+            return new Vector3(
+                -worldWidth * 0.5f + (key.y + 0.5f) * actualChunkWidth +
+                key.x * worldWidth,
+                0f,
+                -mapDepth * 0.5f + (key.z + 0.5f) * actualChunkDepth);
+        }
+
+        private void LoadChunk(Vector3Int key)
+        {
+            var chunkObject = new GameObject($"Chunk {key.x}:{key.y}:{key.z}");
+            chunkObject.transform.SetParent(generatedRoot, false);
+            chunkObject.transform.localPosition = Vector3.right * (key.x * worldWidth);
+            List<ChunkLayerMeshData> layers = chunkMeshData[new Vector2Int(key.y, key.z)];
+            for (int i = 0; i < layers.Count; i++)
+            {
+                ChunkLayerMeshData data = layers[i];
+                Mesh mesh = data.CreateMesh();
+                generatedMeshes.Add(mesh);
+                var layerObject = new GameObject(data.Layer.Name);
+                layerObject.transform.SetParent(chunkObject.transform, false);
+                layerObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+                MeshRenderer renderer = layerObject.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = data.Layer.Material;
+                renderer.shadowCastingMode = data.Layer.IsOcean
+                    ? ShadowCastingMode.Off
+                    : ShadowCastingMode.On;
+                renderer.receiveShadows = !data.Layer.IsOcean;
+                if (data.Layer.UsesPeriodicTerrainShader)
+                {
+                    var properties = new MaterialPropertyBlock();
+                    properties.SetFloat(WorldWidthProperty, worldWidth);
+                    renderer.SetPropertyBlock(properties);
+                }
+            }
+            loadedChunks.Add(key, chunkObject);
+        }
+
+        private void UnloadChunk(Vector3Int key)
+        {
+            if (!loadedChunks.TryGetValue(key, out GameObject chunkObject))
+                return;
+            MeshFilter[] filters = chunkObject.GetComponentsInChildren<MeshFilter>();
+            for (int i = 0; i < filters.Length; i++)
+            {
+                Mesh mesh = filters[i].sharedMesh;
+                if (mesh != null)
+                {
+                    generatedMeshes.Remove(mesh);
+                    DestroyOwnedObject(mesh);
+                }
+            }
+            DestroyOwnedObject(chunkObject);
+            loadedChunks.Remove(key);
         }
 
         private Mesh BuildSmoothTerrainMesh()
@@ -2416,6 +2701,11 @@ namespace TerraIncognita.World
 
             generatedMeshes.Clear();
             generatedMaterials.Clear();
+            chunkMeshData.Clear();
+            loadedChunks.Clear();
+            requiredChunks.Clear();
+            chunksToCreate.Clear();
+            chunksToRemove.Clear();
             generatedRoot = null;
         }
 
@@ -2677,6 +2967,160 @@ namespace TerraIncognita.World
                 Material = material;
                 UsesPeriodicTerrainShader = usesPeriodicTerrainShader;
                 IsOcean = isOcean;
+            }
+        }
+
+        private sealed class ChunkLayerMeshData
+        {
+            public readonly MeshLayer Layer;
+            private readonly Vector3[] vertices;
+            private readonly Vector3[] normals;
+            private readonly Color[] colors;
+            private readonly Vector4[] uv0;
+            private readonly Vector4[] uv1;
+            private readonly Vector4[] uv2;
+            private readonly int[] triangles;
+
+            public ChunkLayerMeshData(
+                MeshLayer layer,
+                Vector3[] vertices,
+                Vector3[] normals,
+                Color[] colors,
+                Vector4[] uv0,
+                Vector4[] uv1,
+                Vector4[] uv2,
+                int[] triangles)
+            {
+                Layer = layer;
+                this.vertices = vertices;
+                this.normals = normals;
+                this.colors = colors;
+                this.uv0 = uv0;
+                this.uv1 = uv1;
+                this.uv2 = uv2;
+                this.triangles = triangles;
+            }
+
+            public Mesh CreateMesh()
+            {
+                var mesh = new Mesh
+                {
+                    name = $"{Layer.Name} Chunk",
+                    indexFormat = vertices.Length > 65535
+                        ? IndexFormat.UInt32
+                        : IndexFormat.UInt16
+                };
+                mesh.MarkDynamic();
+                mesh.vertices = vertices;
+                if (normals.Length > 0)
+                    mesh.normals = normals;
+                else
+                    mesh.RecalculateNormals();
+                if (colors.Length > 0)
+                    mesh.colors = colors;
+                if (uv0.Length > 0)
+                    mesh.SetUVs(0, new List<Vector4>(uv0));
+                if (uv1.Length > 0)
+                    mesh.SetUVs(1, new List<Vector4>(uv1));
+                if (uv2.Length > 0)
+                    mesh.SetUVs(2, new List<Vector4>(uv2));
+                mesh.SetTriangles(triangles, 0, false);
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+        }
+
+        private sealed class ChunkMeshBuilder
+        {
+            private readonly MeshLayer layer;
+            private readonly bool hasNormals;
+            private readonly bool hasColors;
+            private readonly bool hasUv0;
+            private readonly bool hasUv1;
+            private readonly bool hasUv2;
+            private readonly List<Vector3> vertices = new List<Vector3>();
+            private readonly List<Vector3> normals = new List<Vector3>();
+            private readonly List<Color> colors = new List<Color>();
+            private readonly List<Vector4> uv0 = new List<Vector4>();
+            private readonly List<Vector4> uv1 = new List<Vector4>();
+            private readonly List<Vector4> uv2 = new List<Vector4>();
+            private readonly List<int> triangles = new List<int>();
+
+            public ChunkMeshBuilder(
+                MeshLayer layer,
+                bool hasNormals,
+                bool hasColors,
+                bool hasUv0,
+                bool hasUv1,
+                bool hasUv2)
+            {
+                this.layer = layer;
+                this.hasNormals = hasNormals;
+                this.hasColors = hasColors;
+                this.hasUv0 = hasUv0;
+                this.hasUv1 = hasUv1;
+                this.hasUv2 = hasUv2;
+            }
+
+            public void AddTriangle(
+                Vector3 firstVertex,
+                Vector3 secondVertex,
+                Vector3 thirdVertex,
+                Vector3 firstNormal,
+                Vector3 secondNormal,
+                Vector3 thirdNormal,
+                Color firstColor,
+                Color secondColor,
+                Color thirdColor,
+                Vector4 firstUv0,
+                Vector4 secondUv0,
+                Vector4 thirdUv0,
+                Vector4 firstUv1,
+                Vector4 secondUv1,
+                Vector4 thirdUv1,
+                Vector4 firstUv2,
+                Vector4 secondUv2,
+                Vector4 thirdUv2,
+                float wrapOffset)
+            {
+                int firstIndex = vertices.Count;
+                AddVertex(firstVertex, firstNormal, firstColor, firstUv0, firstUv1, firstUv2, wrapOffset);
+                AddVertex(secondVertex, secondNormal, secondColor, secondUv0, secondUv1, secondUv2, wrapOffset);
+                AddVertex(thirdVertex, thirdNormal, thirdColor, thirdUv0, thirdUv1, thirdUv2, wrapOffset);
+                triangles.Add(firstIndex);
+                triangles.Add(firstIndex + 1);
+                triangles.Add(firstIndex + 2);
+            }
+
+            public ChunkLayerMeshData Build()
+            {
+                return new ChunkLayerMeshData(
+                    layer,
+                    vertices.ToArray(),
+                    hasNormals ? normals.ToArray() : Array.Empty<Vector3>(),
+                    hasColors ? colors.ToArray() : Array.Empty<Color>(),
+                    hasUv0 ? uv0.ToArray() : Array.Empty<Vector4>(),
+                    hasUv1 ? uv1.ToArray() : Array.Empty<Vector4>(),
+                    hasUv2 ? uv2.ToArray() : Array.Empty<Vector4>(),
+                    triangles.ToArray());
+            }
+
+            private void AddVertex(
+                Vector3 vertex,
+                Vector3 normal,
+                Color color,
+                Vector4 firstUv,
+                Vector4 secondUv,
+                Vector4 thirdUv,
+                float wrapOffset)
+            {
+                vertex.x += wrapOffset;
+                vertices.Add(vertex);
+                if (hasNormals) normals.Add(normal);
+                if (hasColors) colors.Add(color);
+                if (hasUv0) uv0.Add(firstUv);
+                if (hasUv1) uv1.Add(secondUv);
+                if (hasUv2) uv2.Add(thirdUv);
             }
         }
 
