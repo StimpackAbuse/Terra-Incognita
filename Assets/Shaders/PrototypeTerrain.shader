@@ -3,10 +3,24 @@ Shader "TerraIncognita/PrototypeTerrain"
     Properties
     {
         _Level1Color ("Biome Tint", Color) = (1, 1, 1, 1)
-        _RockColor ("Rock", Color) = (0.28, 0.30, 0.29, 1)
-        _SandColor ("Sand", Color) = (0.67, 0.55, 0.36, 1)
-        _RiverColor ("River", Color) = (0.12, 0.32, 0.40, 1)
-        _SnowColor ("Snow", Color) = (0.78, 0.84, 0.88, 1)
+        _RockColor ("Rock Texture Tint", Color) = (1, 1, 1, 1)
+        _SandColor ("Sand Texture Tint", Color) = (1, 1, 1, 1)
+        _RiverColor ("Riverbank Texture Tint", Color) = (1, 1, 1, 1)
+        _SnowColor ("Snow Texture Tint", Color) = (1, 1, 1, 1)
+        [NoScaleOffset] _GrasslandTex ("Grassland", 2D) = "white" {}
+        [NoScaleOffset] _PlainsTex ("Plains", 2D) = "white" {}
+        [NoScaleOffset] _RockyHillsTex ("Rocky Hills", 2D) = "white" {}
+        [NoScaleOffset] _MountainRockTex ("Mountain Rock", 2D) = "white" {}
+        [NoScaleOffset] _SnowTex ("Snow", 2D) = "white" {}
+        [NoScaleOffset] _SandCoastTex ("Sand / Coast", 2D) = "white" {}
+        [NoScaleOffset] _WetRiverbankTex ("Wet Riverbank", 2D) = "white" {}
+        _BiomeTextureScale ("Biome Texture World Scale", Float) = 0.08
+        _BiomeBlendWidth ("Biome Blend Width", Range(0.01, 0.5)) = 0.22
+        _BiomeBoundaryNoiseScale ("Biome Boundary Noise Scale", Float) = 4.5
+        _BiomeBoundaryNoiseStrength ("Biome Boundary Noise Strength", Range(0, 0.5)) = 0.22
+        _PlainsBoundaryScale ("Plains Boundary Warp Scale", Float) = 28
+        _PlainsBoundaryStrength ("Plains Boundary Warp Strength", Range(0, 2)) = 0.2
+        _RiverbankBlendStrength ("Riverbank Blend Strength", Range(0, 1)) = 0.22
         _NoiseScale ("Macro Detail Scale", Float) = 64
         _NoiseStrength ("Macro Color Variation", Range(0, 0.5)) = 0.14
         _DetailScale ("Fine Detail Scale", Float) = 4.5
@@ -14,11 +28,11 @@ Shader "TerraIncognita/PrototypeTerrain"
         _BumpStrength ("Procedural Bump Strength", Range(0, 0.5)) = 0.15
         _SlopeStart ("Rock Slope Start", Range(0, 1)) = 0.2
         _SlopeEnd ("Rock Slope End", Range(0, 1)) = 0.55
-        _RockHeightStart ("Rock Elevation Start", Float) = 24
-        _RockHeightBlend ("Rock Elevation Blend", Float) = 30
+        _RockHeightStart ("Rock Elevation Start", Float) = 0.45
+        _RockHeightBlend ("Rock Elevation Blend", Float) = 0.7
         _ShoreBlend ("Shore Blend", Range(0, 1)) = 0.9
-        _SnowHeight ("Snow Elevation Start", Float) = 38
-        _SnowHeightFade ("Snow Elevation Fade", Float) = 12
+        _SnowHeight ("Snow Elevation Start", Float) = 0.72
+        _SnowHeightFade ("Snow Elevation Fade", Float) = 0.48
         _SnowTempStart ("Snow Temperature Start", Range(0, 1)) = 0.18
         _SnowTempEnd ("Snow Temperature End", Range(0, 1)) = 0.45
         _DrySmoothness ("Dry Surface Smoothness", Range(0, 1)) = 0.12
@@ -65,12 +79,34 @@ Shader "TerraIncognita/PrototypeTerrain"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
+            TEXTURE2D(_GrasslandTex);
+            SAMPLER(sampler_GrasslandTex);
+            TEXTURE2D(_PlainsTex);
+            SAMPLER(sampler_PlainsTex);
+            TEXTURE2D(_RockyHillsTex);
+            SAMPLER(sampler_RockyHillsTex);
+            TEXTURE2D(_MountainRockTex);
+            SAMPLER(sampler_MountainRockTex);
+            TEXTURE2D(_SnowTex);
+            SAMPLER(sampler_SnowTex);
+            TEXTURE2D(_SandCoastTex);
+            SAMPLER(sampler_SandCoastTex);
+            TEXTURE2D(_WetRiverbankTex);
+            SAMPLER(sampler_WetRiverbankTex);
+
             CBUFFER_START(UnityPerMaterial)
                 half4 _Level1Color;
                 half4 _RockColor;
                 half4 _SandColor;
                 half4 _RiverColor;
                 half4 _SnowColor;
+                float _BiomeTextureScale;
+                half _BiomeBlendWidth;
+                float _BiomeBoundaryNoiseScale;
+                half _BiomeBoundaryNoiseStrength;
+                float _PlainsBoundaryScale;
+                half _PlainsBoundaryStrength;
+                half _RiverbankBlendStrength;
                 float _NoiseScale;
                 half _NoiseStrength;
                 float _DetailScale;
@@ -126,6 +162,16 @@ Shader "TerraIncognita/PrototypeTerrain"
                 return frac((value.x + value.y) * value.x);
             }
 
+            float2 PeriodicGradient(float2 cell, float periodCells)
+            {
+                float wrappedCellX = fmod(cell.x, periodCells);
+                if (wrappedCellX < 0.0)
+                    wrappedCellX += periodCells;
+
+                float angle = Hash21(float2(wrappedCellX, cell.y)) * 6.2831853;
+                return float2(cos(angle), sin(angle));
+            }
+
             float PeriodicNoise(float3 positionWS, float scale)
             {
                 float width = max(_WorldWidth, 1.0);
@@ -135,20 +181,46 @@ Shader "TerraIncognita/PrototypeTerrain"
                     frac(positionWS.x / width) * periodCells,
                     positionWS.z / safeScale);
                 float2 cell = floor(noisePosition);
-                float2 blend = frac(noisePosition);
-                blend = blend * blend * (3.0 - 2.0 * blend);
-                float wrappedCellX = fmod(cell.x, periodCells);
-                float wrappedNextCellX = fmod(cell.x + 1.0, periodCells);
-
+                float2 local = frac(noisePosition);
+                float2 blend = local * local * local *
+                    (local * (local * 6.0 - 15.0) + 10.0);
+                float2 lowerLeft = local;
+                float2 lowerRight = local - float2(1.0, 0.0);
+                float2 upperLeft = local - float2(0.0, 1.0);
+                float2 upperRight = local - float2(1.0, 1.0);
                 float lower = lerp(
-                    Hash21(float2(wrappedCellX, cell.y)),
-                    Hash21(float2(wrappedNextCellX, cell.y)),
+                    dot(PeriodicGradient(cell, periodCells), lowerLeft),
+                    dot(PeriodicGradient(cell + float2(1.0, 0.0), periodCells), lowerRight),
                     blend.x);
                 float upper = lerp(
-                    Hash21(float2(wrappedCellX, cell.y + 1.0)),
-                    Hash21(float2(wrappedNextCellX, cell.y + 1.0)),
+                    dot(PeriodicGradient(cell + float2(0.0, 1.0), periodCells), upperLeft),
+                    dot(PeriodicGradient(cell + float2(1.0, 1.0), periodCells), upperRight),
                     blend.x);
-                return lerp(lower, upper, blend.y);
+                float noise = lerp(lower, upper, blend.y);
+                return saturate(0.5 + noise * 0.70710678);
+            }
+
+            float PeriodicCurvedNoise(float3 positionWS, float scale)
+            {
+                float width = max(_WorldWidth, 1.0);
+                float safeScale = max(scale, 0.01);
+                float cycles = max(round(width / safeScale), 1.0);
+                float phase = frac(positionWS.x / width) * 6.2831853 * cycles;
+                float depth = positionWS.z / safeScale * 6.2831853;
+                float warpA = sin(phase * 2.0 + depth * 0.61) * 0.55 +
+                              sin(phase * 3.0 - depth * 0.37) * 0.3;
+                float warpB = sin(phase * 5.0 + depth * 0.29);
+                float broadWave = sin(phase + warpA * 1.35);
+                float crossWave = sin(depth * 1.07 + warpB * 1.05);
+                float detailWave = sin(
+                    phase * 2.0 - depth * 1.73 +
+                    sin(phase * 4.0 + depth * 0.47) * 0.65);
+                return saturate(0.5 + (broadWave + crossWave + detailWave) * 0.16);
+            }
+
+            half3 SampleBiomeTexture(TEXTURE2D_PARAM(textureName, samplerName), float2 uv)
+            {
+                return SAMPLE_TEXTURE2D(textureName, samplerName, uv).rgb;
             }
 
             Varyings TerrainVertex(Attributes input)
@@ -222,42 +294,163 @@ Shader "TerraIncognita/PrototypeTerrain"
                 }
                 else
                 {
+                    half temperature = saturate(input.climateData.y);
+                    half humidity = saturate(input.climateData.z);
+                    half ridge = saturate(input.climateData.w);
                     float macroVariation = (macroNoise - 0.5) * 2.0 * _NoiseStrength;
                     float detailVariation = (detailNoise - 0.5) * 2.0 * _DetailStrength;
+                    half slope = 1.0h - saturate(geometricNormal.y);
+                    float blendWidth = max(_BiomeBlendWidth, 0.001h);
+                    float blendHalfWidth = blendWidth * 0.5;
+                    float boundaryWarpScale = max(_BiomeBoundaryNoiseScale, 0.5);
+                    float boundaryWarpDistance =
+                        boundaryWarpScale * 1.25 * _BiomeBoundaryNoiseStrength;
+                    float2 boundaryDomainWarp = float2(
+                        PeriodicCurvedNoise(
+                            input.positionWS + float3(-53.1, 0.0, 27.4),
+                            boundaryWarpScale * 0.8) - 0.5,
+                        PeriodicCurvedNoise(
+                            input.positionWS + float3(36.8, 0.0, -72.6),
+                            boundaryWarpScale * 0.8) - 0.5) *
+                        (2.0 * boundaryWarpDistance);
+                    float3 warpedBoundaryPosition = input.positionWS +
+                        float3(boundaryDomainWarp.x, 0.0, boundaryDomainWarp.y);
+                    float boundaryNoise = (PeriodicCurvedNoise(
+                        warpedBoundaryPosition,
+                        boundaryWarpScale) - 0.5) * _BiomeBoundaryNoiseStrength;
+                    float detailBoundaryNoise = (PeriodicCurvedNoise(
+                        warpedBoundaryPosition + float3(23.7, 0.0, 41.3),
+                        max(_BiomeBoundaryNoiseScale * 0.55, 0.5)) - 0.5) *
+                        _BiomeBoundaryNoiseStrength;
+                    float coastBoundaryNoise = (PeriodicCurvedNoise(
+                        warpedBoundaryPosition + float3(-37.1, 0.0, 13.9),
+                        max(_BiomeBoundaryNoiseScale * 0.82, 0.5)) - 0.5) *
+                        _BiomeBoundaryNoiseStrength;
+                    float plainsWarpScale = max(_PlainsBoundaryScale, 0.5);
+                    float plainsWarpDistance =
+                        plainsWarpScale * 1.25 * _PlainsBoundaryStrength;
+                    float2 plainsDomainWarp = float2(
+                        PeriodicCurvedNoise(
+                            input.positionWS + float3(17.3, 0.0, -29.1),
+                            plainsWarpScale * 0.8) - 0.5,
+                        PeriodicCurvedNoise(
+                            input.positionWS + float3(-41.7, 0.0, 11.9),
+                            plainsWarpScale * 0.8) - 0.5) *
+                        (2.0 * plainsWarpDistance);
+                    float3 warpedPlainsPosition = input.positionWS +
+                        float3(plainsDomainWarp.x, 0.0, plainsDomainWarp.y);
+                    float plainsMacroNoise = PeriodicCurvedNoise(
+                        warpedPlainsPosition,
+                        plainsWarpScale);
+                    float plainsDetailNoise = PeriodicCurvedNoise(
+                        warpedPlainsPosition + float3(61.2, 0.0, -13.7),
+                        max(plainsWarpScale * 0.38, 0.5));
+                    float plainsBoundaryNoise =
+                        (plainsMacroNoise - 0.5) * _PlainsBoundaryStrength * 1.7 +
+                        (plainsDetailNoise - 0.5) * _PlainsBoundaryStrength * 0.45;
+                    float landBlend = smoothstep(
+                        -blendHalfWidth,
+                        blendHalfWidth,
+                        input.positionWS.y);
+                    float2 biomeUv = float2(
+                        frac(input.positionWS.x / max(_WorldWidth, 1.0)) *
+                            max(round(_WorldWidth * max(_BiomeTextureScale, 0.001)), 1.0),
+                        input.positionWS.z * max(_BiomeTextureScale, 0.001));
+
+                    half snowWeight = saturate(max(
+                        1.0h - smoothstep(
+                            _SnowTempStart - blendHalfWidth + boundaryNoise,
+                            _SnowTempEnd + blendHalfWidth + boundaryNoise,
+                            temperature),
+                        smoothstep(
+                            _SnowHeight - blendHalfWidth + boundaryNoise,
+                            _SnowHeight + max(_SnowHeightFade, blendWidth) + boundaryNoise,
+                            input.positionWS.y)));
+                    half mountainWeight = smoothstep(
+                        0.83h - blendHalfWidth + boundaryNoise,
+                        0.83h + blendHalfWidth + boundaryNoise,
+                        ridge) * smoothstep(
+                            _RockHeightStart + boundaryNoise,
+                            _RockHeightStart + max(_RockHeightBlend, blendWidth) + boundaryNoise,
+                            input.positionWS.y);
+                    half slopeRock = smoothstep(
+                        _SlopeStart - blendHalfWidth + boundaryNoise,
+                        _SlopeEnd + blendHalfWidth + boundaryNoise,
+                        slope);
+                    half hillWeight = saturate(max(
+                        smoothstep(
+                            0.70h - blendHalfWidth + boundaryNoise,
+                            0.70h + blendHalfWidth + boundaryNoise,
+                            ridge),
+                        slopeRock * 0.68h));
+                    hillWeight *= 1.0h - mountainWeight;
+                    half hotWeight = smoothstep(
+                        0.62h - blendHalfWidth + detailBoundaryNoise,
+                        0.62h + blendHalfWidth + detailBoundaryNoise,
+                        temperature);
+                    half dryWeight = 1.0h - smoothstep(
+                        0.35h - blendHalfWidth + detailBoundaryNoise,
+                        0.35h + blendHalfWidth + detailBoundaryNoise,
+                        humidity);
+                    half desertWeight = hotWeight * dryWeight;
+                    half shoreMask = smoothstep(
+                        0.5h - blendWidth + coastBoundaryNoise,
+                        0.5h + blendWidth + coastBoundaryNoise,
+                        saturate(input.color.b));
+                    half sandWeight = saturate(max(
+                        desertWeight,
+                        shoreMask * _ShoreBlend));
+                    half riverMask = smoothstep(
+                        0.5h - blendWidth + coastBoundaryNoise,
+                        0.5h + blendWidth + coastBoundaryNoise,
+                        saturate(input.color.r));
+                    half riverWeight = riverMask * _RiverbankBlendStrength;
+
+                    half warpedHumidity = saturate(humidity + plainsBoundaryNoise);
+                    half grassRatio = smoothstep(
+                        0.5h - blendHalfWidth,
+                        0.5h + blendHalfWidth,
+                        warpedHumidity);
+                    half specialWeightSum =
+                        snowWeight + mountainWeight + hillWeight + sandWeight + riverWeight;
+                    half specialCoverage = saturate(specialWeightSum);
+                    half specialScale = specialCoverage / max(specialWeightSum, 0.001h);
+                    half baseCoverage = 1.0h - specialCoverage;
+                    half snowLayer = snowWeight * specialScale;
+                    half mountainLayer = mountainWeight * specialScale;
+                    half hillLayer = hillWeight * specialScale;
+                    half sandLayer = sandWeight * specialScale;
+                    half riverLayer = riverWeight * specialScale;
+                    half grassLayer = baseCoverage * grassRatio;
+                    half plainsLayer = baseCoverage * (1.0h - grassRatio);
+
+                    half3 terrainTexture =
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_SnowTex, sampler_SnowTex), biomeUv) *
+                            _SnowColor.rgb * snowLayer +
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_MountainRockTex, sampler_MountainRockTex), biomeUv) *
+                            _RockColor.rgb * mountainLayer +
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_RockyHillsTex, sampler_RockyHillsTex), biomeUv) *
+                            _RockColor.rgb * hillLayer +
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_SandCoastTex, sampler_SandCoastTex), biomeUv) *
+                            _SandColor.rgb * sandLayer +
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_WetRiverbankTex, sampler_WetRiverbankTex), biomeUv) *
+                            _RiverColor.rgb * riverLayer +
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_GrasslandTex, sampler_GrasslandTex), biomeUv) *
+                            grassLayer +
+                        SampleBiomeTexture(TEXTURE2D_ARGS(_PlainsTex, sampler_PlainsTex), biomeUv) *
+                            plainsLayer;
+                    albedo = lerp(
+                        input.biomeColor * _Level1Color.rgb,
+                        terrainTexture * _Level1Color.rgb,
+                        landBlend);
                     albedo *= max(0.55, 1.0 + macroVariation + detailVariation);
 
-                    half slope = 1.0h - saturate(geometricNormal.y);
-                    half slopeRock = smoothstep(_SlopeStart, max(_SlopeEnd, _SlopeStart + 0.001h), slope);
-                    half elevationRock = smoothstep(
-                        _RockHeightStart,
-                        _RockHeightStart + max(_RockHeightBlend, 0.01),
-                        input.positionWS.y) * 0.35h;
-                    half rockBlend = saturate(max(slopeRock, elevationRock));
-                    half3 rockAlbedo = _RockColor.rgb * lerp(0.82h, 1.12h, detailNoise);
-                    albedo = lerp(albedo, rockAlbedo, rockBlend);
+                    half rockBlend = saturate(max(slopeRock, mountainWeight));
                     smoothness = lerp(smoothness, _DrySmoothness * 0.7h, rockBlend);
+                    smoothness = lerp(smoothness, 0.28h, riverLayer);
+                    smoothness = lerp(smoothness, 0.22h, snowLayer);
 
-                    half shoreBlend = saturate(input.color.b) * _ShoreBlend;
-                    half3 sandAlbedo = _SandColor.rgb * lerp(0.9h, 1.08h, macroNoise);
-                    albedo = lerp(albedo, sandAlbedo, shoreBlend);
-
-                    half riverBlend = saturate(input.color.r);
-                    albedo = lerp(albedo, _RiverColor.rgb * lerp(0.88h, 1.08h, detailNoise), riverBlend);
-                    smoothness = lerp(smoothness, 0.28h, riverBlend);
-
-                    half temperatureSnow = 1.0h - smoothstep(
-                        _SnowTempStart,
-                        max(_SnowTempEnd, _SnowTempStart + 0.001h),
-                        input.climateData.y);
-                    half elevationSnow = smoothstep(
-                        _SnowHeight,
-                        _SnowHeight + max(_SnowHeightFade, 0.01),
-                        input.positionWS.y);
-                    half snowBlend = saturate(max(temperatureSnow * 0.82h, elevationSnow * 0.9h));
-                    albedo = lerp(albedo, _SnowColor.rgb * lerp(0.96h, 1.04h, macroNoise), snowBlend);
-                    smoothness = lerp(smoothness, 0.22h, snowBlend);
-
-                    half wetness = saturate(input.climateData.z * input.climateData.w * _WetnessStrength);
+                    half wetness = saturate(humidity * _WetnessStrength);
                     albedo *= lerp(1.0h, 0.88h, wetness);
                     smoothness = lerp(smoothness, _WetSmoothness, wetness);
                     occlusion = lerp(1.0h, 0.82h, saturate((1.0h - detailNoise) * _OcclusionStrength));
@@ -268,6 +461,7 @@ Shader "TerraIncognita/PrototypeTerrain"
                         float contourLine = 1.0 - smoothstep(0.47, 0.495, contour);
                         albedo *= 1.0h - contourLine * _ContourStrength;
                     }
+
                 }
 
                 half3 normalWS = ApplyProceduralNormal(input.positionWS, geometricNormal, detailNoise);

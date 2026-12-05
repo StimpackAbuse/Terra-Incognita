@@ -84,6 +84,18 @@ namespace TerraIncognita.World
         [SerializeField] private Material terrainMaterial;
         [SerializeField] private Material oceanMaterial;
 
+        [Header("Biome Region Boundaries")]
+        [SerializeField, Min(0f)] private float biomeDomainWarpStrength = 14f;
+
+        [Header("Hex Grid Overlay")]
+        [SerializeField] private Material hexBoundaryMaterial;
+        [SerializeField] private Color hexBoundaryColor = new Color(0.18f, 0.25f, 0.2f, 0.24f);
+        [SerializeField, Range(0.001f, 0.02f)] private float hexBoundaryLineWidth = 0.006f;
+        [SerializeField, Range(0f, 0.1f)] private float hexBoundaryDistortion = 0.035f;
+
+        [Header("Riverbank Blending")]
+        [SerializeField, Range(0.1f, 0.5f)] private float riverbankWidthInTileRadii = 0.28f;
+
         [Header("Chunk Loading")]
         [SerializeField] private Camera targetCamera;
         [SerializeField, Min(4f)] private float chunkWorldSize = 32f;
@@ -108,6 +120,8 @@ namespace TerraIncognita.World
         private PeriodicTerrainNoise boundaryNoise;
         private PeriodicTerrainNoise moistureNoise;
         private PeriodicTerrainNoise ridgeNoise;
+        private PeriodicTerrainNoise biomeWarpXNoise;
+        private PeriodicTerrainNoise biomeWarpZNoise;
         private int mapWidth;
         private int mapHeight;
         private float worldWidth;
@@ -309,6 +323,13 @@ namespace TerraIncognita.World
                 0.5f);
             moistureNoise = CreateNoise(seed ^ 0x4CF5AD43, 2, 3, 0.55f);
             ridgeNoise = CreateNoise(seed ^ 0x2A6B4C31, baseCycles * 4, 4, 0.48f);
+            int biomeWarpCycles = Mathf.Max(1, mapWidth / 12);
+            biomeWarpXNoise = CreateNoise(seed ^ 0x7F4A7C15, biomeWarpCycles, 3, 0.5f);
+            biomeWarpZNoise = CreateNoise(
+                seed ^ unchecked((int)0x94D049BBu),
+                biomeWarpCycles,
+                3,
+                0.5f);
         }
 
         private PeriodicTerrainNoise CreateNoise(
@@ -801,15 +822,22 @@ namespace TerraIncognita.World
             float nx = Mathf.Repeat(worldX + worldWidth * 0.5f, worldWidth) / worldWidth;
             float ny = Mathf.Clamp01((worldZ + mapDepth * 0.5f) / mapDepth);
             float latitude = Mathf.Abs(ny * 2f - 1f);
+            float climateX = worldX +
+                (Noise01(biomeWarpXNoise, worldX, worldZ) - 0.5f) *
+                2f * biomeDomainWarpStrength;
+            float climateZ = worldZ +
+                (Noise01(biomeWarpZNoise, worldX, worldZ) - 0.5f) *
+                2f * biomeDomainWarpStrength;
             float broad = Noise01(landNoise, worldX, worldZ);
             float detail = Noise01(detailNoise, worldX, worldZ);
+            float climateBroad = Noise01(landNoise, climateX, climateZ);
             float coast = mapType == ProceduralHexMapType.Continents ||
                           mapType == ProceduralHexMapType.Pangaea ||
                           mapType == ProceduralHexMapType.FourContinents
                 ? Noise01(coastNoise, worldX, worldZ)
                 : 0.5f;
-            float moisture = Noise01(moistureNoise, worldX, worldZ);
-            float ridge = Noise01(ridgeNoise, worldX, worldZ);
+            float moisture = Noise01(moistureNoise, climateX, climateZ);
+            float ridge = Noise01(ridgeNoise, climateX, climateZ);
             float threshold = GetLandThreshold();
             float score = GetLandScore(nx, ny, broad, detail, coast);
             if (IsHemisphereBalancedMap())
@@ -836,7 +864,7 @@ namespace TerraIncognita.World
             bool isLand = height > 0f;
             float temperature = Mathf.Clamp01(
                 1f - latitude * 0.9f - Mathf.Max(0f, height) * 0.035f +
-                (broad - 0.5f) * 0.12f);
+                (climateBroad - 0.5f) * 0.12f);
             float humidity = Mathf.Clamp01(
                 0.08f + moisture * 0.5f + latitude * 0.08f);
             ProceduralHexTerrain terrain = ClassifyTerrain(
@@ -1579,7 +1607,8 @@ namespace TerraIncognita.World
                 layers,
                 "Hex Tile Boundaries",
                 BuildHexBoundaryMesh(),
-                new Color(0.29f, 0.38f, 0.32f));
+                hexBoundaryColor,
+                CreateHexBoundaryMaterial());
 
             var featureBuilders = new Dictionary<ProceduralHexFeature, HexMeshBuilder>();
             var resourceBuilders = new Dictionary<ProceduralHexResource, HexMeshBuilder>();
@@ -1902,12 +1931,16 @@ namespace TerraIncognita.World
                     TerrainSample sample = SampleTerrain(worldX, worldZ);
                     heights[index] = sample.Height;
                     vertices[index] = new Vector3(worldX, sample.Height, worldZ);
-                    colors[index] = new Color(0f, 0f, sample.BeachBlend, 1f);
+                    colors[index] = new Color(
+                        SampleRiverbankBlend(worldX, worldZ),
+                        0f,
+                        sample.BeachBlend,
+                        1f);
                     climateData.Add(new Vector4(
                         sample.Latitude,
                         sample.Temperature,
                         sample.Humidity,
-                        sample.Humidity));
+                        sample.Ridge));
                     biomeColors.Add(new Vector4(
                         sample.BiomeColor.r,
                         sample.BiomeColor.g,
@@ -1977,12 +2010,82 @@ namespace TerraIncognita.World
             return mesh;
         }
 
+        private float SampleRiverbankBlend(float worldX, float worldZ)
+        {
+            if (riverCount == 0)
+                return 0f;
+
+            float wrappedWorldX =
+                Mathf.Repeat(worldX + worldWidth * 0.5f, worldWidth) -
+                worldWidth * 0.5f;
+            float centerZ = 1.5f * tileRadius * (mapHeight - 1) * 0.5f;
+            int nearestRow = Mathf.RoundToInt(
+                (worldZ + centerZ) / (1.5f * tileRadius));
+            float centerX = wrappedWorldX + worldWidth * 0.5f;
+            float horizontalSpacing = Mathf.Sqrt(3f) * tileRadius;
+            float bankWidth = tileRadius * riverbankWidthInTileRadii;
+            float blend = 0f;
+
+            for (int row = Mathf.Max(0, nearestRow - 2);
+                 row <= Mathf.Min(mapHeight - 1, nearestRow + 2);
+                 row++)
+            {
+                float columnOffset = row % 2 == 0 ? 0f : 0.5f;
+                int nearestColumn = Mathf.RoundToInt(
+                    centerX / horizontalSpacing - columnOffset);
+                for (int columnOffsetIndex = -2;
+                     columnOffsetIndex <= 2;
+                     columnOffsetIndex++)
+                {
+                    int column = nearestColumn + columnOffsetIndex;
+                    column = (column % mapWidth + mapWidth) % mapWidth;
+                    HexTile tile = tiles[column, row];
+                    if (!tile.HasRiver)
+                        continue;
+
+                    Vector3 center = GetTileCenter(column, row, 0f);
+                    center.x += Mathf.Round((wrappedWorldX - center.x) / worldWidth) *
+                                worldWidth;
+                    Vector3 start = tile.HasRiverPrevious
+                        ? GetWrappedTileCenter(tile.RiverPrevious, center)
+                        : center;
+                    Vector3 end = tile.HasRiverNext
+                        ? GetWrappedTileCenter(tile.RiverNext, center)
+                        : center;
+                    float distance = DistanceToRiverSegment(
+                        new Vector2(wrappedWorldX, worldZ),
+                        new Vector2(start.x, start.z),
+                        new Vector2(end.x, end.z));
+                    float candidateBlend = 1f - Mathf.SmoothStep(
+                        tileRadius * 0.075f,
+                        Mathf.Max(bankWidth, tileRadius * 0.08f),
+                        distance);
+                    blend = Mathf.Max(blend, candidateBlend);
+                }
+            }
+
+            return blend;
+        }
+
+        private static float DistanceToRiverSegment(
+            Vector2 point,
+            Vector2 start,
+            Vector2 end)
+        {
+            Vector2 segment = end - start;
+            float lengthSquared = segment.sqrMagnitude;
+            float t = lengthSquared > 0.000001f
+                ? Mathf.Clamp01(Vector2.Dot(point - start, segment) / lengthSquared)
+                : 0f;
+            return Vector2.Distance(point, start + segment * t);
+        }
+
         private HexMeshBuilder BuildHexBoundaryMesh()
         {
             var builder = new HexMeshBuilder();
             int segmentsPerEdge = Mathf.Max(4, renderSubdivisions);
-            float halfWidth = tileRadius * 0.006f;
-            float edgeDistortion = tileRadius * 0.035f;
+            float halfWidth = tileRadius * hexBoundaryLineWidth;
+            float edgeDistortion = tileRadius * hexBoundaryDistortion;
 
             for (int row = 0; row < mapHeight; row++)
             {
@@ -2083,7 +2186,8 @@ namespace TerraIncognita.World
             List<MeshLayer> layers,
             string layerName,
             HexMeshBuilder builder,
-            Color color)
+            Color color,
+            Material material = null)
         {
             Mesh mesh = builder.Build(layerName);
             if (mesh == null)
@@ -2093,9 +2197,32 @@ namespace TerraIncognita.World
             layers.Add(new MeshLayer(
                 layerName,
                 mesh,
-                CreateMaterial(layerName, color),
+                material == null ? CreateMaterial(layerName, color) : material,
                 false,
                 false));
+        }
+
+        private Material CreateHexBoundaryMaterial()
+        {
+            Material material;
+            if (hexBoundaryMaterial != null)
+            {
+                material = new Material(hexBoundaryMaterial);
+            }
+            else
+            {
+                Shader shader = Shader.Find("TerraIncognita/HexGridOverlay");
+                if (shader == null)
+                    throw new InvalidOperationException(
+                        "The hex grid overlay shader could not be found.");
+                material = new Material(shader);
+            }
+
+            material.name = "Generated Hex Tile Boundary Overlay";
+            material.hideFlags = HideFlags.DontSave;
+            material.SetColor("_Color", hexBoundaryColor);
+            generatedMaterials.Add(material);
+            return material;
         }
 
         private void AddFeatureGeometry(
@@ -2913,6 +3040,8 @@ namespace TerraIncognita.World
             playerCount = Mathf.Max(1, playerCount);
             tileRadius = Mathf.Max(0.25f, tileRadius);
             renderSubdivisions = Mathf.Clamp(renderSubdivisions, 2, 10);
+            biomeDomainWarpStrength = Mathf.Max(0f, biomeDomainWarpStrength);
+            riverbankWidthInTileRadii = Mathf.Clamp(riverbankWidthInTileRadii, 0.1f, 0.5f);
         }
 
         private readonly struct TerrainSample
