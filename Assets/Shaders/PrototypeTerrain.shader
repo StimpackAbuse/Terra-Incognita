@@ -421,9 +421,7 @@ Shader "TerraIncognita/PrototypeTerrain"
                     alpineWeight *= 1.0h - saturate(mountainWeight + snowWeight);
                     hillWeight *= 1.0h - saturate(mountainWeight + alpineWeight * 0.75h);
                     half sandWeight = shoreMask * _ShoreBlend;
-                    // Temporarily disabled to isolate biome boundary artifact
-                    half riverMask = 0.0h;
-                    half riverWeight = 0.0h;
+                    half riverLayer = 0.0h;
 
                     half warpedHumidity = saturate(humidity + plainsBoundaryNoise * 0.45h);
                     half grassRatio = smoothstep(
@@ -462,7 +460,7 @@ Shader "TerraIncognita/PrototypeTerrain"
                         0.68h + detailBoundaryNoise * 0.25h,
                         saturate(input.surfaceData.w));
                     half specialWeightSum =
-                        snowWeight + mountainWeight + alpineWeight + hillWeight + sandWeight + riverWeight;
+                        snowWeight + mountainWeight + alpineWeight + hillWeight + sandWeight;
                     half specialCoverage = saturate(specialWeightSum);
                     half specialScale = specialCoverage / max(specialWeightSum, 0.001h);
 
@@ -510,16 +508,13 @@ Shader "TerraIncognita/PrototypeTerrain"
                         SampleBiomeTexture(TEXTURE2D_ARGS(_RockyHillsTex, sampler_GrasslandTex), biomeUv, macroNoise) *
                             _RockColor.rgb * hillWeight * specialScale +
                         SampleBiomeTexture(TEXTURE2D_ARGS(_SandCoastTex, sampler_GrasslandTex), biomeUv, macroNoise) *
-                            _SandColor.rgb * sandWeight * specialScale +
-                        SampleBiomeTexture(TEXTURE2D_ARGS(_WetRiverbankTex, sampler_GrasslandTex), biomeUv, macroNoise) *
-                            _RiverColor.rgb * riverWeight * specialScale;
+                            _SandColor.rgb * sandWeight * specialScale;
                     half3 terrainTexture = lerp(
                         climateTexture,
                         specialTexture,
                         specialCoverage);
                     half snowLayer = snowWeight * specialScale;
                     half mountainLayer = mountainWeight * specialScale;
-                    half riverLayer = riverWeight * specialScale;
                     albedo = terrainTexture * _Level1Color.rgb;
                     albedo *= max(0.55, 1.0 + macroVariation + detailVariation);
 

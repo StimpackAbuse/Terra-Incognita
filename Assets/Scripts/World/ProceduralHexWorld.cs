@@ -88,6 +88,7 @@ namespace TerraIncognita.World
         private const int InitialRiverSourceSpacing = 6;
         private const int MinimumRiverSourceSpacing = 2;
         private const int MinimumRiverPathSpacing = 2;
+        private const int MinimumRiverConfluenceDistanceFromSource = 4;
         private const int ContinentsInitialRiverSourceSpacing = 8;
         private const int ContinentsMinimumRiverSourceSpacing = 4;
         private const int ContinentsMinimumRiverPathSpacing = 3;
@@ -144,7 +145,20 @@ namespace TerraIncognita.World
         [SerializeField, Min(2f)] private float hexBoundaryFadeEnd = 140f;
 
         [Header("Riverbank Blending")]
-        [SerializeField, Range(0.08f, 0.5f)] private float riverbankWidthInTileRadii = 0.18f;
+        [SerializeField, Range(0.005f, 0.2f)] private float riverbankWidthInTileRadii = 0.01f;
+
+        [Header("Rivers & Hydrology")]
+        [SerializeField] private Material riverMaterial;
+        [SerializeField] private Color riverDeepColor = new Color(0.08f, 0.36f, 0.58f, 0.92f);
+        [SerializeField] private Color riverShallowColor = new Color(0.16f, 0.54f, 0.76f, 0.78f);
+        [SerializeField, Range(0.01f, 0.12f)] private float riverHeadwaterHalfWidth = 0.032f;
+        [SerializeField, Range(0.04f, 0.25f)] private float riverMouthHalfWidth = 0.115f;
+        [SerializeField, Range(0f, 0.6f)] private float riverMeanderAmplitude = 0.28f;
+        [SerializeField, Range(0.4f, 3f)] private float riverMeanderFrequency = 1.45f;
+        [SerializeField, Range(0f, 0.2f)] private float riverbedCarveDepth = 0.035f;
+        [SerializeField, Range(0f, 3f)] private float riverFlowSpeed = 0.85f;
+        [SerializeField] private bool enableTributaries = true;
+        [SerializeField, Range(0f, 1f)] private float tributaryDensity = 0.65f;
 
         [Header("Chunk Loading")]
         [SerializeField] private Camera targetCamera;
@@ -1313,6 +1327,189 @@ namespace TerraIncognita.World
                     distanceToExistingRivers = CalculateDistanceToExistingRivers();
                 }
             }
+
+            if (enableTributaries && riverCount > 0)
+                GenerateTributaries(random, distanceToWater, minimumSourceElevation);
+
+            AccumulateRiverFlow();
+        }
+
+        private void GenerateTributaries(
+            System.Random random,
+            int[,] distanceToWater,
+            float minimumSourceElevation)
+        {
+            var candidates = new List<Vector2Int>();
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    if (tile.IsFullyLand &&
+                        !tile.HasRiver &&
+                        tile.Elevation > minimumSourceElevation * 0.9f &&
+                        distanceToWater[column, row] >= 2 &&
+                        tile.Terrain != ProceduralHexTerrain.Mountain)
+                    {
+                        candidates.Add(new Vector2Int(column, row));
+                    }
+                }
+            }
+
+            Shuffle(candidates, random);
+            int maxTributaries = Mathf.RoundToInt(riverCount * 1.8f * tributaryDensity);
+            int created = 0;
+            var tributaryNodes = new List<Vector2Int>();
+            for (int i = 0; i < candidates.Count && created < maxTributaries; i++)
+            {
+                Vector2Int source = candidates[i];
+                if (tiles[source.x, source.y].HasRiver)
+                    continue;
+
+                bool tooCloseToTributary = false;
+                for (int t = 0; t < tributaryNodes.Count; t++)
+                {
+                    if (GetWrappedCellDistance(source, tributaryNodes[t]) < 3)
+                    {
+                        tooCloseToTributary = true;
+                        break;
+                    }
+                }
+                if (tooCloseToTributary)
+                    continue;
+
+                List<Vector2Int> path = FindRiverPathToWater(source, distanceToWater);
+                int confluenceIndex = -1;
+                for (int p = 1; p < path.Count; p++)
+                {
+                    Vector2Int pos = path[p];
+                    if (tiles[pos.x, pos.y].HasRiver && tiles[pos.x, pos.y].IsLand)
+                    {
+                        confluenceIndex = p;
+                        break;
+                    }
+                }
+
+                if (confluenceIndex < 2 || confluenceIndex > 10)
+                    continue;
+
+                Vector2Int confluenceTile = path[confluenceIndex];
+                if (!IsFarEnoughFromRiverSource(
+                        confluenceTile,
+                        MinimumRiverConfluenceDistanceFromSource))
+                {
+                    continue;
+                }
+
+                for (int t = 0; t < tributaryNodes.Count; t++)
+                {
+                    if (GetWrappedCellDistance(confluenceTile, tributaryNodes[t]) < 3)
+                    {
+                        tooCloseToTributary = true;
+                        break;
+                    }
+                }
+                if (tooCloseToTributary)
+                    continue;
+
+                bool blocked = false;
+                for (int p = 0; p < confluenceIndex; p++)
+                {
+                    if (tiles[path[p].x, path[p].y].HasRiver)
+                    {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if (blocked)
+                    continue;
+
+                for (int p = 0; p < confluenceIndex; p++)
+                {
+                    Vector2Int pos = path[p];
+                    HexTile tile = tiles[pos.x, pos.y];
+                    tile.HasRiver = true;
+                    tile.HasFreshWater = true;
+                    if (p > 0)
+                    {
+                        tile.HasRiverPrevious = true;
+                        tile.RiverPrevious = path[p - 1];
+                    }
+                    tile.HasRiverNext = true;
+                    tile.RiverNext = path[p + 1];
+                }
+
+                tributaryNodes.Add(source);
+                tributaryNodes.Add(confluenceTile);
+                created++;
+            }
+        }
+
+        private bool IsFarEnoughFromRiverSource(
+            Vector2Int riverPosition,
+            int minimumDistance)
+        {
+            Vector2Int current = riverPosition;
+            int maxPathLength = mapWidth * mapHeight;
+            for (int distance = 0; distance < maxPathLength; distance++)
+            {
+                HexTile tile = tiles[current.x, current.y];
+                if (!tile.HasRiverPrevious)
+                    return distance >= minimumDistance;
+
+                Vector2Int previous = tile.RiverPrevious;
+                if (!IsInsideMap(previous.x, previous.y))
+                    return false;
+
+                HexTile previousTile = tiles[previous.x, previous.y];
+                if (!previousTile.HasRiver ||
+                    !previousTile.HasRiverNext ||
+                    previousTile.RiverNext != current)
+                {
+                    return false;
+                }
+
+                current = previous;
+            }
+
+            return false;
+        }
+
+        private void AccumulateRiverFlow()
+        {
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    tiles[column, row].RiverFlow = tiles[column, row].HasRiver ? 1f : 0f;
+                }
+            }
+
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile head = tiles[column, row];
+                    if (!head.HasRiver || head.HasRiverPrevious)
+                        continue;
+
+                    Vector2Int current = new Vector2Int(column, row);
+                    for (int step = 0; step < mapWidth * mapHeight; step++)
+                    {
+                        HexTile tile = tiles[current.x, current.y];
+                        if (!tile.HasRiverNext)
+                            break;
+
+                        Vector2Int next = tile.RiverNext;
+                        HexTile nextTile = tiles[next.x, next.y];
+                        if (!nextTile.IsLand || !nextTile.HasRiver)
+                            break;
+
+                        nextTile.RiverFlow += 1f;
+                        current = next;
+                    }
+                }
+            }
         }
 
         private bool IsRiverPathTooClose(
@@ -1710,8 +1907,20 @@ namespace TerraIncognita.World
             generatedRoot = new GameObject("Generated Wrapped World").transform;
             generatedRoot.SetParent(transform, false);
 
+            var riverBuilder = new HexMeshBuilder();
+            var curvedRiverSegments = new List<CurvedRiverSegment>();
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    if (tile.HasRiver && !tile.HasRiverPrevious)
+                        AddRiverGeometry(riverBuilder, column, row, curvedRiverSegments);
+                }
+            }
+
             var layers = new List<MeshLayer>();
-            Mesh terrainMesh = BuildSmoothTerrainMesh();
+            Mesh terrainMesh = BuildSmoothTerrainMesh(curvedRiverSegments);
             generatedMeshes.Add(terrainMesh);
             layers.Add(new MeshLayer("Smooth Terrain", terrainMesh, terrainMaterial, true, false));
 
@@ -1731,7 +1940,6 @@ namespace TerraIncognita.World
 
             var featureBuilders = new Dictionary<ProceduralHexFeature, HexMeshBuilder>();
             var resourceBuilders = new Dictionary<ProceduralHexResource, HexMeshBuilder>();
-            var riverBuilder = new HexMeshBuilder();
             var startBuilder = new HexMeshBuilder();
 
             for (int row = 0; row < mapHeight; row++)
@@ -1760,9 +1968,6 @@ namespace TerraIncognita.World
                             0.32f);
                     }
 
-                    if (tile.HasRiver && !tile.HasRiverPrevious)
-                        AddRiverGeometry(riverBuilder, column, row);
-
                     if (tile.IsStartingLocation)
                     {
                         startBuilder.AddCone(
@@ -1780,7 +1985,7 @@ namespace TerraIncognita.World
             foreach (KeyValuePair<ProceduralHexResource, HexMeshBuilder> entry in resourceBuilders)
                 AddMeshLayer(layers, $"Resources - {entry.Key}", entry.Value, GetResourceColor(entry.Key));
 
-            AddMeshLayer(layers, "Rivers", riverBuilder, new Color(0.12f, 0.58f, 0.86f));
+            AddMeshLayer(layers, "Rivers", riverBuilder, riverDeepColor, CreateRiverMaterial());
             AddMeshLayer(layers, "Starting Locations", startBuilder, new Color(1f, 0.72f, 0.16f));
 
             if (targetCamera == null)
@@ -2029,7 +2234,7 @@ namespace TerraIncognita.World
             loadedChunks.Remove(key);
         }
 
-        private Mesh BuildSmoothTerrainMesh()
+        private Mesh BuildSmoothTerrainMesh(List<CurvedRiverSegment> curvedRiverSegments)
         {
             int segmentsX = mapWidth * renderSubdivisions;
             int segmentsZ = mapHeight * renderSubdivisions;
@@ -2057,9 +2262,12 @@ namespace TerraIncognita.World
                     float worldX = startX + column * stepX;
                     int index = row * columns + column;
                     TerrainSample sample = SampleTerrain(worldX, worldZ);
-                    heights[index] = sample.Height;
-                    vertices[index] = new Vector3(worldX, sample.Height, worldZ);
-                    float riverbankBlend = SampleRiverbankBlend(worldX, worldZ);
+                    float riverbankBlend = SampleRiverbankBlend(worldX, worldZ, curvedRiverSegments, out float riverbedCarve);
+                    float carvedHeight = sample.Height > 0.04f
+                        ? Mathf.Max(0.01f, sample.Height - riverbedCarve * riverbedCarveDepth)
+                        : sample.Height;
+                    heights[index] = carvedHeight;
+                    vertices[index] = new Vector3(worldX, carvedHeight, worldZ);
                     HexBiomeInfluence neighborInfluence = SampleHexBiomeInfluence(
                         worldX,
                         worldZ,
@@ -2172,8 +2380,13 @@ namespace TerraIncognita.World
             return mesh;
         }
 
-        private float SampleRiverbankBlend(float worldX, float worldZ)
+        private float SampleRiverbankBlend(
+            float worldX,
+            float worldZ,
+            List<CurvedRiverSegment> curvedRiverSegments,
+            out float riverbedCarve)
         {
+            riverbedCarve = 0f;
             if (riverCount == 0)
                 return 0f;
 
@@ -2216,25 +2429,39 @@ namespace TerraIncognita.World
                             lakeDistance);
                         blend = Mathf.Max(blend, lakeShore * 0.65f);
                     }
-                    if (!tile.HasRiver)
+                }
+            }
+
+            if (curvedRiverSegments != null && curvedRiverSegments.Count > 0)
+            {
+                float maxSearchRadius = Mathf.Max(bankWidth, tileRadius * 0.45f) * 2.6f;
+                for (int i = 0; i < curvedRiverSegments.Count; i++)
+                {
+                    CurvedRiverSegment seg = curvedRiverSegments[i];
+                    if (worldZ < seg.MinZ - maxSearchRadius || worldZ > seg.MaxZ + maxSearchRadius)
                         continue;
 
-                    Vector3 center = GetTileCenter(column, row, 0f);
-                    center.x += Mathf.Round((wrappedWorldX - center.x) / worldWidth) *
-                                worldWidth;
-                    Vector3 start = tile.HasRiverPrevious
-                        ? GetWrappedTileCenter(tile.RiverPrevious, center)
-                        : center;
-                    Vector3 end = tile.HasRiverNext
-                        ? GetWrappedTileCenter(tile.RiverNext, center)
-                        : center;
+                    float segMidX = (seg.Start.x + seg.End.x) * 0.5f;
+                    float shiftX = Mathf.Round((wrappedWorldX - segMidX) / worldWidth) * worldWidth;
+                    float localX = wrappedWorldX - shiftX;
+                    if (localX < seg.MinX - maxSearchRadius || localX > seg.MaxX + maxSearchRadius)
+                        continue;
+
                     float distance = DistanceToRiverSegment(
-                        new Vector2(wrappedWorldX, worldZ),
-                        new Vector2(start.x, start.z),
-                        new Vector2(end.x, end.z));
+                        new Vector2(localX, worldZ),
+                        seg.Start,
+                        seg.End);
+                    float carveRadius = Mathf.Max(tileRadius * 0.14f, seg.HalfWidth * 1.6f);
+                    float candidateCarve = 1f - Mathf.SmoothStep(
+                        seg.HalfWidth * 0.35f,
+                        carveRadius,
+                        distance);
+                    riverbedCarve = Mathf.Max(riverbedCarve, candidateCarve);
+
+                    float outerBankRadius = seg.HalfWidth * 1.08f + bankWidth * 0.15f;
                     float candidateBlend = 1f - Mathf.SmoothStep(
-                        tileRadius * 0.075f,
-                        Mathf.Max(bankWidth, tileRadius * 0.08f),
+                        seg.HalfWidth * 0.25f,
+                        Mathf.Max(seg.HalfWidth * 0.4f, outerBankRadius),
                         distance);
                     blend = Mathf.Max(blend, candidateBlend);
                 }
@@ -2458,17 +2685,47 @@ namespace TerraIncognita.World
             }
         }
 
+        private Material CreateRiverMaterial()
+        {
+            Material material;
+            if (riverMaterial != null)
+            {
+                material = new Material(riverMaterial);
+            }
+            else
+            {
+                Shader shader = Shader.Find("TerraIncognita/RiverWater");
+                if (shader == null)
+                    return CreateMaterial("Rivers", riverDeepColor);
+                material = new Material(shader);
+            }
+
+            material.name = "Generated River Water";
+            material.hideFlags = HideFlags.DontSave;
+            material.SetColor("_DeepColor", riverDeepColor);
+            material.SetColor("_ShallowColor", riverShallowColor);
+            material.SetFloat("_FlowSpeed", riverFlowSpeed);
+            generatedMaterials.Add(material);
+            return material;
+        }
+
         private void AddRiverGeometry(
             HexMeshBuilder builder,
             int column,
-            int row)
+            int row,
+            List<CurvedRiverSegment> curvedRiverSegments)
         {
             var landPath = new List<Vector3>();
+            var nodeFlows = new List<float>();
+            var confluenceIndices = new List<int>();
             Vector2Int current = new Vector2Int(column, row);
             Vector3 currentCenter = GetTileCenter(column, row, 0f);
             landPath.Add(GetRiverSurfacePoint(currentCenter));
+            nodeFlows.Add(Mathf.Max(1f, tiles[column, row].RiverFlow));
             Vector3 riverMouth = Vector3.zero;
             bool reachesWater = false;
+            bool joinsMainstem = false;
+            Vector2Int confluenceTile = default;
             for (int pathIndex = 0; pathIndex < mapWidth * mapHeight; pathIndex++)
             {
                 HexTile tile = tiles[current.x, current.y];
@@ -2481,40 +2738,238 @@ namespace TerraIncognita.World
                 {
                     Vector3 flowDirection = (nextCenter - currentCenter).normalized;
                     riverMouth = nextCenter + flowDirection * (tileRadius * 0.45f);
-                    riverMouth.y = 0.035f;
+                    riverMouth.y = 0.025f;
                     reachesWater = true;
                     break;
                 }
 
                 landPath.Add(GetRiverSurfacePoint(nextCenter));
+                nodeFlows.Add(Mathf.Max(1f, tiles[next.x, next.y].RiverFlow));
+                if (IsRiverConfluence(next))
+                    confluenceIndices.Add(landPath.Count - 1);
+
+                if (tiles[next.x, next.y].HasRiver &&
+                    (!tiles[next.x, next.y].HasRiverPrevious || tiles[next.x, next.y].RiverPrevious != current))
+                {
+                    joinsMainstem = true;
+                    confluenceTile = next;
+                    break;
+                }
+
                 current = next;
                 currentCenter = nextCenter;
             }
 
-            if (landPath.Count > 0)
+            if (landPath.Count >= 2)
             {
-                float riverHalfWidth = tileRadius * 0.075f;
+                float maxCheckWidth = tileRadius * riverMouthHalfWidth;
                 if (reachesWater)
+                {
                     landPath.Add(riverMouth);
+                    nodeFlows.Add(nodeFlows[nodeFlows.Count - 1]);
+                }
 
-                List<Vector3> riverPoints = BuildRiverArcPath(
+                List<Vector3> macroArcPoints = BuildRiverArcPath(
                     landPath,
                     column,
                     row,
-                    riverHalfWidth,
-                    reachesWater);
+                    maxCheckWidth,
+                    reachesWater,
+                    confluenceIndices,
+                    out List<int> curvedConfluenceIndices);
                 List<Vector3> smoothedRiverPoints = SmoothRiverPath(
-                    riverPoints,
-                    riverHalfWidth,
-                    reachesWater);
-                List<Vector3> coastClippedRiverPoints = ClipRiverAtCoast(
-                    smoothedRiverPoints,
-                    riverHalfWidth);
+                    macroArcPoints,
+                    maxCheckWidth,
+                    reachesWater,
+                    curvedConfluenceIndices);
+                List<Vector3> coastClippedRiverPoints = reachesWater
+                    ? ClipRiverAtCoast(smoothedRiverPoints, maxCheckWidth)
+                    : smoothedRiverPoints;
 
                 if (coastClippedRiverPoints.Count >= 2)
-                    builder.AddPolylineRibbon(
-                        coastClippedRiverPoints,
-                        riverHalfWidth);
+                {
+                    var halfWidths = new List<float>(coastClippedRiverPoints.Count);
+                    float minHalfWidth = tileRadius * riverHeadwaterHalfWidth;
+                    float maxHalfWidth = tileRadius * riverMouthHalfWidth;
+                    float confluenceWidthScale = 1f;
+                    if (joinsMainstem)
+                    {
+                        float flowFactor = Mathf.Min(
+                            1.65f,
+                            Mathf.Sqrt(Mathf.Max(1f, tiles[confluenceTile.x, confluenceTile.y].RiverFlow)));
+                        float mainstemHalfWidth = minHalfWidth * flowFactor;
+                        if (TryGetMainstemHalfWidthAtConfluence(
+                                confluenceTile,
+                                out float measuredMainstemHalfWidth))
+                        {
+                            mainstemHalfWidth = measuredMainstemHalfWidth;
+                        }
+
+                        float tributaryHalfWidth = maxHalfWidth * flowFactor;
+                        confluenceWidthScale = Mathf.Min(
+                            1f,
+                            mainstemHalfWidth * 0.72f / tributaryHalfWidth);
+                    }
+
+                    for (int i = 0; i < coastClippedRiverPoints.Count; i++)
+                    {
+                        float t = i / (float)(coastClippedRiverPoints.Count - 1);
+                        float flowIndex = t * (nodeFlows.Count - 1);
+                        int f0 = Mathf.Clamp(Mathf.FloorToInt(flowIndex), 0, nodeFlows.Count - 1);
+                        int f1 = Mathf.Clamp(f0 + 1, 0, nodeFlows.Count - 1);
+                        float flow = Mathf.Lerp(nodeFlows[f0], nodeFlows[f1], flowIndex - f0);
+                        float flowFactor = Mathf.Min(1.65f, Mathf.Sqrt(flow));
+                        float baseWidth = Mathf.Lerp(minHalfWidth, maxHalfWidth, Mathf.Pow(t, 0.85f));
+                        if (reachesWater && t > 0.8f)
+                        {
+                            float estuary = Mathf.SmoothStep(0.8f, 1f, t);
+                            baseWidth *= Mathf.Lerp(1f, 1.35f, estuary);
+                        }
+                        float joinTaper = joinsMainstem
+                            ? Mathf.Lerp(1f, confluenceWidthScale, Mathf.SmoothStep(0.65f, 1f, t))
+                            : 1f;
+                        halfWidths.Add(baseWidth * flowFactor * joinTaper);
+                    }
+
+                    builder.AddVariableWidthRibbon(coastClippedRiverPoints, halfWidths);
+                    if (curvedRiverSegments != null)
+                    {
+                        for (int i = 0; i < coastClippedRiverPoints.Count - 1; i++)
+                        {
+                            Vector2 p0 = new Vector2(coastClippedRiverPoints[i].x, coastClippedRiverPoints[i].z);
+                            Vector2 p1 = new Vector2(coastClippedRiverPoints[i + 1].x, coastClippedRiverPoints[i + 1].z);
+                            curvedRiverSegments.Add(new CurvedRiverSegment(
+                                p0,
+                                p1,
+                                (halfWidths[i] + halfWidths[i + 1]) * 0.5f));
+                        }
+                    }
+                }
+            }
+        }
+
+        private bool TryGetMainstemHalfWidthAtConfluence(
+            Vector2Int confluence,
+            out float halfWidth)
+        {
+            halfWidth = 0f;
+            Vector2Int head = confluence;
+            int maxPathLength = mapWidth * mapHeight;
+            for (int step = 0; step < maxPathLength; step++)
+            {
+                HexTile tile = tiles[head.x, head.y];
+                if (!tile.HasRiverPrevious)
+                    break;
+
+                Vector2Int previous = tile.RiverPrevious;
+                if (!IsInsideMap(previous.x, previous.y))
+                    return false;
+
+                HexTile previousTile = tiles[previous.x, previous.y];
+                if (!previousTile.HasRiverNext || previousTile.RiverNext != head)
+                    return false;
+
+                head = previous;
+                if (step == maxPathLength - 1)
+                    return false;
+            }
+
+            int nodeCount = 0;
+            int confluenceIndex = -1;
+            bool reachesWater = false;
+            bool reachedEnd = false;
+            Vector2Int current = head;
+            for (int step = 0; step < maxPathLength; step++)
+            {
+                HexTile tile = tiles[current.x, current.y];
+                if (!tile.HasRiver)
+                    return false;
+
+                if (current == confluence)
+                    confluenceIndex = nodeCount;
+                nodeCount++;
+
+                if (!tile.HasRiverNext)
+                {
+                    reachedEnd = true;
+                    break;
+                }
+
+                Vector2Int next = tile.RiverNext;
+                if (!IsInsideMap(next.x, next.y))
+                    return false;
+
+                HexTile nextTile = tiles[next.x, next.y];
+                if (nextTile.IsFullyWater)
+                {
+                    reachesWater = true;
+                    reachedEnd = true;
+                    break;
+                }
+
+                if (!nextTile.HasRiver)
+                    return false;
+
+                current = next;
+            }
+
+            if (!reachedEnd || confluenceIndex < 0)
+                return false;
+
+            int pointCount = nodeCount + (reachesWater ? 1 : 0);
+            float t = confluenceIndex / (float)Mathf.Max(1, pointCount - 1);
+            float baseWidth = Mathf.Lerp(
+                tileRadius * riverHeadwaterHalfWidth,
+                tileRadius * riverMouthHalfWidth,
+                Mathf.Pow(t, 0.85f));
+            if (reachesWater && t > 0.8f)
+            {
+                float estuary = Mathf.SmoothStep(0.8f, 1f, t);
+                baseWidth *= Mathf.Lerp(1f, 1.35f, estuary);
+            }
+
+            float flow = Mathf.Max(1f, tiles[confluence.x, confluence.y].RiverFlow);
+            halfWidth = baseWidth * Mathf.Min(1.65f, Mathf.Sqrt(flow));
+            return true;
+        }
+
+        private bool IsRiverConfluence(Vector2Int position)
+        {
+            int incomingRiverCount = 0;
+            List<Vector2Int> neighbors = GetNeighbors(position.x, position.y);
+            for (int i = 0; i < neighbors.Count; i++)
+            {
+                HexTile neighbor = tiles[neighbors[i].x, neighbors[i].y];
+                if (!neighbor.HasRiverNext || neighbor.RiverNext != position)
+                    continue;
+
+                incomingRiverCount++;
+                if (incomingRiverCount > 1)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private readonly struct CurvedRiverSegment
+        {
+            public readonly Vector2 Start;
+            public readonly Vector2 End;
+            public readonly float HalfWidth;
+            public readonly float MinX;
+            public readonly float MaxX;
+            public readonly float MinZ;
+            public readonly float MaxZ;
+
+            public CurvedRiverSegment(Vector2 start, Vector2 end, float halfWidth)
+            {
+                Start = start;
+                End = end;
+                HalfWidth = halfWidth;
+                MinX = Mathf.Min(start.x, end.x);
+                MaxX = Mathf.Max(start.x, end.x);
+                MinZ = Mathf.Min(start.y, end.y);
+                MaxZ = Mathf.Max(start.y, end.y);
             }
         }
 
@@ -2523,8 +2978,11 @@ namespace TerraIncognita.World
             int riverColumn,
             int riverRow,
             float riverHalfWidth,
-            bool reachesWater)
+            bool reachesWater,
+            IList<int> confluenceIndices,
+            out List<int> curvedConfluenceIndices)
         {
+            curvedConfluenceIndices = new List<int>();
             if (landPath.Count < 2)
                 return new List<Vector3>(landPath);
 
@@ -2547,6 +3005,15 @@ namespace TerraIncognita.World
                     currentIndex + intervalLength);
                 if (reachesWater && lastIndex - currentIndex > 1)
                     nextIndex = Mathf.Min(nextIndex, lastIndex - 1);
+                for (int i = 0; i < confluenceIndices.Count; i++)
+                {
+                    int confluenceIndex = confluenceIndices[i];
+                    if (confluenceIndex <= currentIndex)
+                        continue;
+                    if (confluenceIndex <= nextIndex)
+                        nextIndex = confluenceIndex;
+                    break;
+                }
                 if (nextIndex <= currentIndex)
                     nextIndex = currentIndex + 1;
 
@@ -2616,6 +3083,15 @@ namespace TerraIncognita.World
                         curvedPath.Add(landPath[i]);
                 }
 
+                for (int i = 0; i < confluenceIndices.Count; i++)
+                {
+                    if (confluenceIndices[i] == nextIndex)
+                    {
+                        curvedConfluenceIndices.Add(curvedPath.Count - 1);
+                        break;
+                    }
+                }
+
                 currentIndex = nextIndex;
             }
 
@@ -2623,6 +3099,58 @@ namespace TerraIncognita.World
         }
 
         private List<Vector3> SmoothRiverPath(
+            List<Vector3> points,
+            float riverHalfWidth,
+            bool reachesWater,
+            IList<int> pinnedPointIndices)
+        {
+            if (pinnedPointIndices == null || pinnedPointIndices.Count == 0)
+                return SmoothRiverPathSegment(points, riverHalfWidth, reachesWater);
+
+            var smoothedPoints = new List<Vector3>();
+            int segmentStart = 0;
+            for (int i = 0; i < pinnedPointIndices.Count; i++)
+            {
+                int pinnedIndex = pinnedPointIndices[i];
+                if (pinnedIndex <= segmentStart || pinnedIndex >= points.Count)
+                    continue;
+
+                var segment = new List<Vector3>(pinnedIndex - segmentStart + 1);
+                for (int pointIndex = segmentStart; pointIndex <= pinnedIndex; pointIndex++)
+                    segment.Add(points[pointIndex]);
+
+                List<Vector3> smoothedSegment = SmoothRiverPathSegment(
+                    segment,
+                    riverHalfWidth,
+                    false);
+                int firstPoint = smoothedPoints.Count == 0 ? 0 : 1;
+                for (int pointIndex = firstPoint; pointIndex < smoothedSegment.Count; pointIndex++)
+                    smoothedPoints.Add(smoothedSegment[pointIndex]);
+
+                segmentStart = pinnedIndex;
+            }
+
+            if (segmentStart < points.Count - 1)
+            {
+                var segment = new List<Vector3>(points.Count - segmentStart);
+                for (int pointIndex = segmentStart; pointIndex < points.Count; pointIndex++)
+                    segment.Add(points[pointIndex]);
+
+                List<Vector3> smoothedSegment = SmoothRiverPathSegment(
+                    segment,
+                    riverHalfWidth,
+                    reachesWater);
+                int firstPoint = smoothedPoints.Count == 0 ? 0 : 1;
+                for (int pointIndex = firstPoint; pointIndex < smoothedSegment.Count; pointIndex++)
+                    smoothedPoints.Add(smoothedSegment[pointIndex]);
+            }
+
+            return smoothedPoints.Count > 1
+                ? smoothedPoints
+                : SmoothRiverPathSegment(points, riverHalfWidth, reachesWater);
+        }
+
+        private List<Vector3> SmoothRiverPathSegment(
             List<Vector3> points,
             float riverHalfWidth,
             bool reachesWater)
@@ -2654,7 +3182,7 @@ namespace TerraIncognita.World
                 return new List<Vector3>(points);
 
             var clippedPoints = new List<Vector3> { points[0] };
-            float safeHalfWidth = riverHalfWidth + tileRadius * 0.01f;
+            float safeHalfWidth = Mathf.Min(riverHalfWidth, tileRadius * 0.03f);
             for (int i = 1; i < points.Count; i++)
             {
                 Vector3 start = points[i - 1];
@@ -2692,11 +3220,11 @@ namespace TerraIncognita.World
                 }
 
                 float segmentLength = tangent.magnitude;
-                float landwardT = Mathf.Max(
-                    0f,
-                    low - tileRadius * 0.01f / segmentLength);
+                float oceanwardT = Mathf.Min(
+                    1f,
+                    low + tileRadius * 0.04f / Mathf.Max(segmentLength, 0.001f));
                 clippedPoints.Add(GetRiverSurfacePoint(
-                    Vector3.Lerp(start, end, landwardT)));
+                    Vector3.Lerp(start, end, oceanwardT)));
                 break;
             }
 
@@ -2947,9 +3475,9 @@ namespace TerraIncognita.World
         private Vector3 GetRiverSurfacePoint(Vector3 point)
         {
             float surfaceHeight = GetSurfaceHeight(point.x, point.z);
-            point.y = surfaceHeight > 0f
-                ? Mathf.Max(0.06f, surfaceHeight) + 0.035f
-                : 0.035f;
+            point.y = surfaceHeight > 0.02f
+                ? surfaceHeight + 0.032f
+                : 0.028f;
             return point;
         }
 
@@ -3222,7 +3750,7 @@ namespace TerraIncognita.World
             biomeDomainWarpStrength = Mathf.Max(0f, biomeDomainWarpStrength);
             hexNeighborInfluence = Mathf.Clamp01(hexNeighborInfluence);
             hexBlendRadiusInTileRadii = Mathf.Clamp(hexBlendRadiusInTileRadii, 0.6f, 2f);
-            riverbankWidthInTileRadii = Mathf.Clamp(riverbankWidthInTileRadii, 0.08f, 0.5f);
+            riverbankWidthInTileRadii = Mathf.Clamp(riverbankWidthInTileRadii, 0.005f, 0.2f);
             hexBoundaryFadeEnd = Mathf.Max(hexBoundaryFadeEnd, hexBoundaryFadeStart + 1f);
             if (Application.isPlaying && loadedChunks.Count > 0)
             {
@@ -3662,6 +4190,7 @@ namespace TerraIncognita.World
             public bool HasRiver;
             public bool HasRiverPrevious;
             public bool HasRiverNext;
+            public float RiverFlow;
             public bool HasFreshWater;
             public bool IsStartingLocation;
             public Vector2Int RiverPrevious;
@@ -3687,6 +4216,8 @@ namespace TerraIncognita.World
         private sealed class HexMeshBuilder
         {
             private readonly List<Vector3> vertices = new List<Vector3>();
+            private readonly List<Color> colors = new List<Color>();
+            private readonly List<Vector2> uvs = new List<Vector2>();
             private readonly List<int> triangles = new List<int>();
 
             public void AddHexPrism(Vector3 center, float radius, float bottom, float top)
@@ -3793,6 +4324,62 @@ namespace TerraIncognita.World
                 triangles.Add(first + 3);
             }
 
+            public void AddVariableWidthRibbon(
+                IList<Vector3> points,
+                IList<float> halfWidths,
+                bool fadeEnd = false)
+            {
+                if (points.Count < 2 || halfWidths == null || halfWidths.Count != points.Count)
+                    return;
+
+                int firstVertex = vertices.Count;
+                float cumulativeLength = 0f;
+                for (int i = 0; i < points.Count; i++)
+                {
+                    if (i > 0)
+                        cumulativeLength += Vector3.Distance(points[i - 1], points[i]);
+
+                    int previousIndex = Mathf.Max(0, i - 1);
+                    int nextIndex = Mathf.Min(points.Count - 1, i + 1);
+                    Vector3 direction = points[nextIndex] - points[previousIndex];
+                    direction.y = 0f;
+                    if (direction.sqrMagnitude < 0.0001f)
+                    {
+                        direction = i + 1 < points.Count
+                            ? points[i + 1] - points[i]
+                            : points[i] - points[i - 1];
+                        direction.y = 0f;
+                    }
+
+                    float t = i / (float)(points.Count - 1);
+                    float alpha = fadeEnd
+                        ? 1f - Mathf.SmoothStep(0.84f, 1f, t)
+                        : 1f;
+                    float widthScale = fadeEnd
+                        ? Mathf.Lerp(1f, 0.55f, Mathf.SmoothStep(0.84f, 1f, t))
+                        : 1f;
+                    Vector3 side = Vector3.Cross(direction.normalized, Vector3.up) *
+                                   (halfWidths[i] * widthScale);
+                    vertices.Add(points[i] - side);
+                    vertices.Add(points[i] + side);
+                    colors.Add(new Color(1f, 1f, 1f, alpha));
+                    colors.Add(new Color(1f, 1f, 1f, alpha));
+                    uvs.Add(new Vector2(0f, cumulativeLength));
+                    uvs.Add(new Vector2(1f, cumulativeLength));
+                }
+
+                for (int i = 0; i < points.Count - 1; i++)
+                {
+                    int first = firstVertex + i * 2;
+                    triangles.Add(first);
+                    triangles.Add(first + 1);
+                    triangles.Add(first + 2);
+                    triangles.Add(first + 2);
+                    triangles.Add(first + 1);
+                    triangles.Add(first + 3);
+                }
+            }
+
             public void AddPolylineRibbon(IList<Vector3> points, float halfWidth)
             {
                 if (points.Count < 2)
@@ -3844,6 +4431,10 @@ namespace TerraIncognita.World
                         : IndexFormat.UInt16
                 };
                 mesh.SetVertices(vertices);
+                if (colors.Count == vertices.Count)
+                    mesh.SetColors(colors);
+                if (uvs.Count == vertices.Count)
+                    mesh.SetUVs(0, uvs);
                 mesh.SetTriangles(triangles, 0);
                 mesh.RecalculateNormals();
                 mesh.RecalculateBounds();

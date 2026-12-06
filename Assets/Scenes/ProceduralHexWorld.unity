@@ -432,7 +432,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.ProceduralHexWorld
   mapSize: 4
   mapType: 0
-  seed: 132339
+  seed: 132691
   playerCount: 6
   tileRadius: 1
   renderSubdivisions: 5
@@ -470,7 +470,18 @@ MonoBehaviour:
   hexBoundaryDistortion: 0.035
   hexBoundaryFadeStart: 45
   hexBoundaryFadeEnd: 140
-  riverbankWidthInTileRadii: 0.28
+  riverbankWidthInTileRadii: 0.2
+  riverMaterial: {fileID: 2100000, guid: efcfbe176190a3c47b65c11434818006, type: 2}
+  riverDeepColor: {r: 0.08, g: 0.36, b: 0.58, a: 0.92}
+  riverShallowColor: {r: 0.16, g: 0.54, b: 0.76, a: 0.78}
+  riverHeadwaterHalfWidth: 0.0506
+  riverMouthHalfWidth: 0.115
+  riverMeanderAmplitude: 0.28
+  riverMeanderFrequency: 1.45
+  riverbedCarveDepth: 0.065
+  riverFlowSpeed: 0.85
+  enableTributaries: 1
+  tributaryDensity: 0.65
   targetCamera: {fileID: 1228051562}
   chunkWorldSize: 32
   extraChunkMargin: 1
