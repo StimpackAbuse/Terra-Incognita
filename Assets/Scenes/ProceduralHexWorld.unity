@@ -431,9 +431,15 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.ProceduralHexWorld
   mapSize: 4
-  mapType: 0
-  seed: 132691
+  mapType: 3
+  seed: 581257
   playerCount: 6
+  archipelagoMaxIslandShare: 0.1
+  archipelagoLandThreshold: 0.54
+  archipelagoNoiseCycles: 12
+  archipelagoGenerationAttempts: 16
+  fourContinentsHumidityBoost: 0.14
+  fourContinentsClimateNoiseCycles: 4
   tileRadius: 1
   renderSubdivisions: 5
   generateOnStart: 1
@@ -480,6 +486,29 @@ MonoBehaviour:
   riverMeanderFrequency: 1.45
   riverbedCarveDepth: 0.065
   riverFlowSpeed: 0.85
+  riverArcMinimumTileSpan: 2
+  riverArcMaximumTileSpan: 4
+  riverMinimumBendAngle: 25
+  riverMaximumBendAngle: 90
+  riverBendSearchStepDegrees: 10
+  riverMouthExtensionInTileRadii: 0.45
+  riverLandSurfaceOffset: 0.032
+  riverWaterSurfaceOffset: 0.028
+  riverSplineSubdivisions: 4
+  riverSplineSampleSpacingInTileRadii: 0.4
+  riverArcSampleSpacingInTileRadii: 0.12
+  riverArcSearchAttempts: 10
+  riverSplineTangentScaleStrong: 0.5
+  riverSplineTangentScaleMedium: 0.35
+  riverSplineTangentScaleSoft: 0.2
+  riverMouthWidthScale: 1.35
+  initialRiverSourceSpacing: 6
+  minimumRiverSourceSpacing: 2
+  minimumRiverPathSpacing: 2
+  minimumRiverConfluenceDistanceFromSource: 4
+  continentsInitialRiverSourceSpacing: 8
+  continentsMinimumRiverSourceSpacing: 4
+  continentsMinimumRiverPathSpacing: 3
   enableTributaries: 1
   tributaryDensity: 0.65
   targetCamera: {fileID: 1228051562}
