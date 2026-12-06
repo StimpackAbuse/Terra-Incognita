@@ -432,7 +432,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.ProceduralHexWorld
   mapSize: 4
   mapType: 0
-  seed: 130544
+  seed: 132339
   playerCount: 6
   tileRadius: 1
   renderSubdivisions: 5
@@ -440,10 +440,36 @@ MonoBehaviour:
   terrainMaterial: {fileID: 2100000, guid: 2a78792b7fc849f4a0e29bd5c54578d8, type: 2}
   oceanMaterial: {fileID: 2100000, guid: efcfbe176190a3c47b65c11434818006, type: 2}
   biomeDomainWarpStrength: 14
+  hexNeighborInfluence: 0.45
+  hexBlendRadiusInTileRadii: 1.25
+  overrideMaterialBlendSettings: 1
+  biomeBlendWidth: 0.24
+  climateBiomeBlendWidth: 0.72
+  biomeBoundaryNoiseScale: 18
+  biomeBoundaryNoiseStrength: 0.42
+  slopeStart: 0.22
+  slopeEnd: 0.62
+  rockHeightStart: 0.45
+  rockHeightBlend: 0.7
+  alpineHeightStart: 0.72
+  alpineHeightBlend: 0.38
+  mountainRidgeStart: 0.74
+  hillRidgeStart: 0.6
+  snowHeight: 0.72
+  snowHeightFade: 0.48
+  snowTempStart: 0.16
+  snowTempEnd: 0.28
+  coastalSnowSuppression: 0.85
+  riverbankBlendStrength: 0.45
+  shoreBlend: 0.9
+  showHexGridOverlay: 1
   hexBoundaryMaterial: {fileID: 2100000, guid: 2ed90acb903f4f0c9ee4f3d3e0247c37, type: 2}
   hexBoundaryColor: {r: 0.18, g: 0.25, b: 0.2, a: 0.24}
+  hexBoundaryOpacity: 0.85
   hexBoundaryLineWidth: 0.006
   hexBoundaryDistortion: 0.035
+  hexBoundaryFadeStart: 45
+  hexBoundaryFadeEnd: 140
   riverbankWidthInTileRadii: 0.28
   targetCamera: {fileID: 1228051562}
   chunkWorldSize: 32

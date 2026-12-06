@@ -69,8 +69,15 @@ namespace TerraIncognita.World
         private static readonly int SlopeEndProperty = Shader.PropertyToID("_SlopeEnd");
         private static readonly int RockHeightStartProperty = Shader.PropertyToID("_RockHeightStart");
         private static readonly int RockHeightBlendProperty = Shader.PropertyToID("_RockHeightBlend");
+        private static readonly int AlpineHeightStartProperty = Shader.PropertyToID("_AlpineHeightStart");
+        private static readonly int AlpineHeightBlendProperty = Shader.PropertyToID("_AlpineHeightBlend");
+        private static readonly int MountainRidgeStartProperty = Shader.PropertyToID("_MountainRidgeStart");
+        private static readonly int HillRidgeStartProperty = Shader.PropertyToID("_HillRidgeStart");
         private static readonly int SnowHeightProperty = Shader.PropertyToID("_SnowHeight");
         private static readonly int SnowHeightFadeProperty = Shader.PropertyToID("_SnowHeightFade");
+        private static readonly int SnowTempStartProperty = Shader.PropertyToID("_SnowTempStart");
+        private static readonly int SnowTempEndProperty = Shader.PropertyToID("_SnowTempEnd");
+        private static readonly int CoastalSnowSuppressionProperty = Shader.PropertyToID("_CoastalSnowSuppression");
         private static readonly int RiverbankBlendStrengthProperty = Shader.PropertyToID("_RiverbankBlendStrength");
         private static readonly int ShoreBlendProperty = Shader.PropertyToID("_ShoreBlend");
         private static readonly int OverlayOpacityProperty = Shader.PropertyToID("_Opacity");
@@ -106,16 +113,23 @@ namespace TerraIncognita.World
 
         [Header("Shader Biome & Elevation Blending")]
         [SerializeField] private bool overrideMaterialBlendSettings = true;
-        [SerializeField, Range(0.01f, 0.5f)] private float biomeBlendWidth = 0.26f;
-        [SerializeField, Range(0.1f, 0.8f)] private float climateBiomeBlendWidth = 0.72f;
+        [SerializeField, Range(0.01f, 0.5f)] private float biomeBlendWidth = 0.24f;
+        [SerializeField, Range(0.1f, 0.8f)] private float climateBiomeBlendWidth = 0.22f;
         [SerializeField, Min(0.5f)] private float biomeBoundaryNoiseScale = 18f;
         [SerializeField, Range(0f, 0.5f)] private float biomeBoundaryNoiseStrength = 0.36f;
-        [SerializeField, Range(0f, 1f)] private float slopeStart = 0.22f;
-        [SerializeField, Range(0f, 1f)] private float slopeEnd = 0.62f;
-        [SerializeField, Min(0f)] private float rockHeightStart = 0.45f;
-        [SerializeField, Min(0.05f)] private float rockHeightBlend = 0.7f;
-        [SerializeField, Min(0f)] private float snowHeight = 0.72f;
-        [SerializeField, Min(0.05f)] private float snowHeightFade = 0.48f;
+        [SerializeField, Range(0f, 1f)] private float slopeStart = 0.04f;
+        [SerializeField, Range(0f, 1f)] private float slopeEnd = 0.18f;
+        [SerializeField, Min(0f)] private float rockHeightStart = 0.95f;
+        [SerializeField, Min(0.05f)] private float rockHeightBlend = 0.45f;
+        [SerializeField, Min(0f)] private float alpineHeightStart = 0.72f;
+        [SerializeField, Min(0.05f)] private float alpineHeightBlend = 0.38f;
+        [SerializeField, Range(0f, 1f)] private float mountainRidgeStart = 0.74f;
+        [SerializeField, Range(0f, 1f)] private float hillRidgeStart = 0.6f;
+        [SerializeField, Min(0f)] private float snowHeight = 1.48f;
+        [SerializeField, Min(0.05f)] private float snowHeightFade = 0.55f;
+        [SerializeField, Range(0f, 1f)] private float snowTempStart = 0.18f;
+        [SerializeField, Range(0f, 1f)] private float snowTempEnd = 0.30f;
+        [SerializeField, Range(0f, 1f)] private float coastalSnowSuppression = 0.85f;
         [SerializeField, Range(0f, 1f)] private float riverbankBlendStrength = 0f;
         [SerializeField, Range(0f, 1f)] private float shoreBlend = 0.85f;
 
@@ -246,6 +260,68 @@ namespace TerraIncognita.World
                 $"{riverCount} rivers, " +
                 $"{startPositions.Length} starting locations.{hemisphereLandSummary}",
                 this);
+
+            LogBiomePercentages();
+        }
+
+        private void LogBiomePercentages()
+        {
+            if (tiles == null || mapWidth <= 0 || mapHeight <= 0)
+                return;
+
+            int totalTiles = mapWidth * mapHeight;
+            var terrainValues = (ProceduralHexTerrain[])Enum.GetValues(typeof(ProceduralHexTerrain));
+            var featureValues = (ProceduralHexFeature[])Enum.GetValues(typeof(ProceduralHexFeature));
+            var terrainCounts = new int[terrainValues.Length];
+            var featureCounts = new int[featureValues.Length];
+            int totalLand = 0;
+
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    terrainCounts[(int)tile.Terrain]++;
+                    featureCounts[(int)tile.Feature]++;
+                    if (tile.IsLand)
+                        totalLand++;
+                }
+            }
+
+            var sb = new System.Text.StringBuilder(512);
+            sb.Append($"[ProceduralHexWorld] Biome Distribution (Total: {totalTiles}, Land: {totalLand}):\n[Terrain]");
+            for (int i = 0; i < terrainValues.Length; i++)
+            {
+                ProceduralHexTerrain terrain = terrainValues[i];
+                int count = terrainCounts[i];
+                float totalPct = count * 100f / totalTiles;
+                bool isWater = terrain == ProceduralHexTerrain.DeepOcean ||
+                               terrain == ProceduralHexTerrain.Coast ||
+                               terrain == ProceduralHexTerrain.Lake;
+                if (!isWater && totalLand > 0)
+                {
+                    float landPct = count * 100f / totalLand;
+                    sb.Append($"\n  - {terrain}: {totalPct:F2}% of map ({landPct:F2}% of land, {count})");
+                }
+                else
+                {
+                    sb.Append($"\n  - {terrain}: {totalPct:F2}% of map ({count})");
+                }
+            }
+
+            sb.Append("\n[Features]");
+            for (int i = 0; i < featureValues.Length; i++)
+            {
+                ProceduralHexFeature feature = featureValues[i];
+                if (feature == ProceduralHexFeature.None)
+                    continue;
+
+                int count = featureCounts[i];
+                float landPct = totalLand > 0 ? count * 100f / totalLand : 0f;
+                sb.Append($"\n  - {feature}: {landPct:F2}% of land ({count})");
+            }
+
+            Debug.Log(sb.ToString(), this);
         }
 
         public Vector3 GetTileWorldPosition(int column, int row)
@@ -903,8 +979,10 @@ namespace TerraIncognita.World
             float temperature = Mathf.Clamp01(
                 1f - climateLatitude * 0.9f - Mathf.Max(0f, height) * 0.035f +
                 (climateBroad - 0.5f) * 0.12f);
+            float equatorRain = Mathf.Exp(-Mathf.Pow(climateLatitude / 0.16f, 2f)) * 0.14f;
+            float subtropicalDry = Mathf.Exp(-Mathf.Pow((climateLatitude - 0.30f) / 0.14f, 2f)) * 0.18f;
             float humidity = Mathf.Clamp01(
-                0.08f + moisture * 0.5f + climateLatitude * 0.08f);
+                0.04f + moisture * 0.78f + equatorRain - subtropicalDry);
             ProceduralHexTerrain terrain = ClassifyTerrain(
                 isLand,
                 temperature,
@@ -1071,13 +1149,13 @@ namespace TerraIncognita.World
                 return ProceduralHexTerrain.Mountain;
             if (ridge > 0.66f && elevation > 0.38f)
                 return ProceduralHexTerrain.Hills;
-            if (temperature < 0.16f)
+            if (temperature < 0.18f)
                 return ProceduralHexTerrain.Snow;
-            if (temperature < 0.32f)
+            if (temperature < 0.30f)
                 return ProceduralHexTerrain.Tundra;
-            if (temperature > 0.56f && humidity < 0.3f)
+            if (temperature > 0.52f && humidity < 0.33f)
                 return ProceduralHexTerrain.Desert;
-            if (humidity < 0.45f)
+            if (humidity < 0.47f)
                 return ProceduralHexTerrain.Plains;
             return ProceduralHexTerrain.Grassland;
         }
@@ -1097,13 +1175,13 @@ namespace TerraIncognita.World
                     }
 
                     double roll = random.NextDouble();
-                    if (tile.Temperature > 0.62f && tile.Humidity > 0.62f && roll < 0.54)
+                    if (tile.Temperature > 0.60f && tile.Humidity > 0.58f && roll < 0.55)
                         tile.Feature = ProceduralHexFeature.Jungle;
-                    else if (tile.Humidity > 0.52f && roll < 0.38)
+                    else if (tile.Humidity > 0.48f && roll < 0.42)
                         tile.Feature = ProceduralHexFeature.Forest;
-                    else if (tile.Humidity > 0.76f && roll < 0.48)
+                    else if (tile.Humidity > 0.64f && roll < 0.35)
                         tile.Feature = ProceduralHexFeature.Marsh;
-                    else if (tile.Temperature > 0.62f && tile.Humidity < 0.2f && roll < 0.035)
+                    else if (tile.Terrain == ProceduralHexTerrain.Desert && tile.Humidity < 0.22f && roll < 0.05)
                         tile.Feature = ProceduralHexFeature.Oasis;
                 }
             }
@@ -2021,7 +2099,7 @@ namespace TerraIncognita.World
                         blendedBiomeColor.b,
                         1f));
                     float wetlandProbability = Mathf.Clamp01(Mathf.Max(
-                        Mathf.InverseLerp(0.42f, 0.78f, blendedHumidity) *
+                        Mathf.InverseLerp(0.45f, 0.78f, blendedHumidity) *
                         Mathf.Max(blendedShore, riverbankBlend),
                         neighborInfluence.WetlandWeight * hexNeighborInfluence));
                     surfaceData.Add(new Vector4(
@@ -3162,8 +3240,15 @@ namespace TerraIncognita.World
             properties.SetFloat(SlopeEndProperty, slopeEnd);
             properties.SetFloat(RockHeightStartProperty, rockHeightStart);
             properties.SetFloat(RockHeightBlendProperty, rockHeightBlend);
+            properties.SetFloat(AlpineHeightStartProperty, alpineHeightStart);
+            properties.SetFloat(AlpineHeightBlendProperty, alpineHeightBlend);
+            properties.SetFloat(MountainRidgeStartProperty, mountainRidgeStart);
+            properties.SetFloat(HillRidgeStartProperty, hillRidgeStart);
             properties.SetFloat(SnowHeightProperty, snowHeight);
             properties.SetFloat(SnowHeightFadeProperty, snowHeightFade);
+            properties.SetFloat(SnowTempStartProperty, snowTempStart);
+            properties.SetFloat(SnowTempEndProperty, Mathf.Max(snowTempEnd, snowTempStart + 0.02f));
+            properties.SetFloat(CoastalSnowSuppressionProperty, coastalSnowSuppression);
             properties.SetFloat(RiverbankBlendStrengthProperty, riverbankBlendStrength);
             properties.SetFloat(ShoreBlendProperty, shoreBlend);
         }
