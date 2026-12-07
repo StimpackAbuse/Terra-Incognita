@@ -83,23 +83,47 @@ namespace TerraIncognita.World
         private static readonly int OverlayOpacityProperty = Shader.PropertyToID("_Opacity");
         private static readonly int OverlayFadeStartProperty = Shader.PropertyToID("_DistanceFadeStart");
         private static readonly int OverlayFadeEndProperty = Shader.PropertyToID("_DistanceFadeEnd");
-        private const float MinimumHemisphereLandShare = 0.3f;
-        private const float MaximumHemisphereLandScoreBias = 0.8f;
-        private const int NarrowConnectionMaximumDistanceToWater = 3;
 
         [Header("Map")]
+        [SerializeField] private ProceduralHexWorldConfig worldConfig;
         [SerializeField] private ProceduralHexMapSize mapSize = ProceduralHexMapSize.Standard;
         [SerializeField] private ProceduralHexMapType mapType = ProceduralHexMapType.Continents;
         [SerializeField] private int seed = 13579;
         [SerializeField, Min(1)] private int playerCount = 6;
 
-        [Header("Archipelago")]
+        [Header("Organic Landmass Noise & Coastlines")]
+        [SerializeField, Range(0f, 16f)] private float landDomainWarpStrength = 6.5f;
+        [SerializeField, Range(0f, 0.45f)] private float coastDetailStrength = 0.16f;
+        [SerializeField, Range(0.5f, 0.9f)] private float broadNoiseWeight = 0.72f;
+        [SerializeField, Range(0.1f, 0.5f)] private float minimumHemisphereLandShare = 0.3f;
+        [SerializeField, Range(0.1f, 1.5f)] private float maximumHemisphereLandScoreBias = 0.8f;
+        [SerializeField, Range(1, 6)] private int narrowConnectionMaxDistanceToWater = 3;
+
+        [Header("Continents")]
+        [SerializeField, Range(2, 8)] private int continentsNoiseCycles = 3;
+        [SerializeField, Range(0.42f, 0.62f)] private float continentsLandThreshold = 0.53f;
+        [SerializeField, Range(2, 6)] private int continentsMinMajorCount = 2;
+        [SerializeField, Range(0.08f, 0.35f)] private float continentsMajorMinShare = 0.15f;
+        [SerializeField, Range(0.35f, 0.75f)] private float continentsMaxDominantShare = 0.60f;
+        [SerializeField, Range(1, 64)] private int continentsGenerationAttempts = 28;
+
+        [Header("Four Continents (Organic Variation)")]
+        [SerializeField, Range(3, 10)] private int fourContinentsNoiseCycles = 5;
+        [SerializeField, Range(0.45f, 0.62f)] private float fourContinentsLandThreshold = 0.535f;
+        [SerializeField, Range(3, 8)] private int fourContinentsMinMajorCount = 4;
+        [SerializeField, Range(0.05f, 0.2f)] private float fourContinentsMajorMinShare = 0.085f;
+        [SerializeField, Range(0.22f, 0.55f)] private float fourContinentsMaxDominantShare = 0.38f;
+        [SerializeField, Range(1, 64)] private int fourContinentsGenerationAttempts = 36;
+        [SerializeField, Range(0f, 0.3f)] private float fourContinentsHumidityBoost = 0.06f;
+        [SerializeField, Range(2, 8)] private int fourContinentsClimateNoiseCycles = 4;
+
+        [Header("Archipelago & Pangaea")]
         [SerializeField, Range(0.03f, 0.2f)] private float archipelagoMaxIslandShare = 0.12f;
         [SerializeField, Range(0.45f, 0.65f)] private float archipelagoLandThreshold = 0.53f;
         [SerializeField, Range(4, 12)] private int archipelagoNoiseCycles = 8;
         [SerializeField, Range(1, 64)] private int archipelagoGenerationAttempts = 16;
-        [SerializeField, Range(0f, 0.3f)] private float fourContinentsHumidityBoost = 0.14f;
-        [SerializeField, Range(2, 8)] private int fourContinentsClimateNoiseCycles = 4;
+        [SerializeField, Range(0.42f, 0.58f)] private float pangaeaLandThreshold = 0.5f;
+        [SerializeField, Range(0f, 0.8f)] private float pangaeaCoastIrregularity = 0.55f;
 
         [Header("Display")]
         [SerializeField, Min(0.25f)] private float tileRadius = 1f;
@@ -163,9 +187,10 @@ namespace TerraIncognita.World
         [SerializeField, Range(5f, 45f)] private float riverMinimumBendAngle = 25f;
         [SerializeField, Range(45f, 120f)] private float riverMaximumBendAngle = 90f;
         [SerializeField, Range(1f, 20f)] private float riverBendSearchStepDegrees = 10f;
-        [SerializeField, Range(0.1f, 1f)] private float riverMouthExtensionInTileRadii = 0.45f;
+        [SerializeField, Range(0, 3)] private int riverCornerSmoothingPasses = 2;
+        [SerializeField, Range(0.1f, 1.2f)] private float riverMouthExtensionInTileRadii = 0.65f;
         [SerializeField, Min(0f)] private float riverLandSurfaceOffset = 0.032f;
-        [SerializeField, Min(0f)] private float riverWaterSurfaceOffset = 0.028f;
+        [SerializeField, Min(0f)] private float riverWaterSurfaceOffset = 0.018f;
         [SerializeField, Range(2, 12)] private int riverSplineSubdivisions = 4;
         [SerializeField, Range(0.15f, 0.8f)] private float riverSplineSampleSpacingInTileRadii = 0.4f;
         [SerializeField, Range(0.05f, 0.25f)] private float riverArcSampleSpacingInTileRadii = 0.12f;
@@ -204,6 +229,8 @@ namespace TerraIncognita.World
         private Transform generatedRoot;
         private PeriodicTerrainNoise landNoise;
         private PeriodicTerrainNoise detailNoise;
+        private PeriodicTerrainNoise landWarpXNoise;
+        private PeriodicTerrainNoise landWarpZNoise;
         private PeriodicTerrainNoise coastNoise;
         private PeriodicTerrainNoise boundaryNoise;
         private PeriodicTerrainNoise moistureNoise;
@@ -258,6 +285,7 @@ namespace TerraIncognita.World
         [ContextMenu("Generate World")]
         public void GenerateWorld()
         {
+            ApplyWorldConfigIfAssigned();
             ClearGeneratedWorld();
             GetDimensions(out mapWidth, out mapHeight);
             worldWidth = mapWidth * Mathf.Sqrt(3f) * tileRadius;
@@ -454,6 +482,59 @@ namespace TerraIncognita.World
             return SampleTerrain(worldX, worldZ).Height;
         }
 
+        private void ApplyWorldConfigIfAssigned()
+        {
+            if (worldConfig == null)
+                return;
+
+            landDomainWarpStrength = worldConfig.landDomainWarpStrength;
+            coastDetailStrength = worldConfig.coastDetailStrength;
+            broadNoiseWeight = worldConfig.broadNoiseWeight;
+            minimumHemisphereLandShare = worldConfig.minimumHemisphereLandShare;
+            maximumHemisphereLandScoreBias = worldConfig.maximumHemisphereLandScoreBias;
+            narrowConnectionMaxDistanceToWater = worldConfig.narrowConnectionMaxDistanceToWater;
+
+            continentsNoiseCycles = worldConfig.continentsNoiseCycles;
+            continentsLandThreshold = worldConfig.continentsLandThreshold;
+            continentsMinMajorCount = worldConfig.continentsMinMajorCount;
+            continentsMajorMinShare = worldConfig.continentsMajorMinShare;
+            continentsMaxDominantShare = worldConfig.continentsMaxDominantShare;
+            continentsGenerationAttempts = worldConfig.continentsGenerationAttempts;
+
+            fourContinentsNoiseCycles = worldConfig.fourContinentsNoiseCycles;
+            fourContinentsLandThreshold = worldConfig.fourContinentsLandThreshold;
+            fourContinentsMinMajorCount = worldConfig.fourContinentsMinMajorCount;
+            fourContinentsMajorMinShare = worldConfig.fourContinentsMajorMinShare;
+            fourContinentsMaxDominantShare = worldConfig.fourContinentsMaxDominantShare;
+            fourContinentsGenerationAttempts = worldConfig.fourContinentsGenerationAttempts;
+            fourContinentsHumidityBoost = worldConfig.fourContinentsHumidityBoost;
+            fourContinentsClimateNoiseCycles = worldConfig.fourContinentsClimateNoiseCycles;
+
+            archipelagoMaxIslandShare = worldConfig.archipelagoMaxIslandShare;
+            archipelagoLandThreshold = worldConfig.archipelagoLandThreshold;
+            archipelagoNoiseCycles = worldConfig.archipelagoNoiseCycles;
+            archipelagoGenerationAttempts = worldConfig.archipelagoGenerationAttempts;
+            pangaeaLandThreshold = worldConfig.pangaeaLandThreshold;
+            pangaeaCoastIrregularity = worldConfig.pangaeaCoastIrregularity;
+
+            riverHeadwaterHalfWidth = worldConfig.riverHeadwaterHalfWidth;
+            riverMouthHalfWidth = worldConfig.riverMouthHalfWidth;
+            riverMouthWidthScale = worldConfig.riverMouthWidthScale;
+            riverArcMinimumTileSpan = worldConfig.riverArcMinimumTileSpan;
+            riverArcMaximumTileSpan = worldConfig.riverArcMaximumTileSpan;
+            riverMinimumBendAngle = worldConfig.riverMinimumBendAngle;
+            riverMaximumBendAngle = worldConfig.riverMaximumBendAngle;
+            riverBendSearchStepDegrees = worldConfig.riverBendSearchStepDegrees;
+            riverCornerSmoothingPasses = worldConfig.riverCornerSmoothingPasses;
+            riverMouthExtensionInTileRadii = worldConfig.riverMouthExtensionInTileRadii;
+            riverLandSurfaceOffset = worldConfig.riverLandSurfaceOffset;
+            riverWaterSurfaceOffset = worldConfig.riverWaterSurfaceOffset;
+            riverbedCarveDepth = worldConfig.riverbedCarveDepth;
+            riverFlowSpeed = worldConfig.riverFlowSpeed;
+            enableTributaries = worldConfig.enableTributaries;
+            tributaryDensity = worldConfig.tributaryDensity;
+        }
+
         private void CreateNoiseFields(int noiseAttempt = 0)
         {
             int noiseSeed;
@@ -462,10 +543,14 @@ namespace TerraIncognita.World
                 noiseSeed = seed ^ noiseAttempt * 104729;
             }
             int baseCycles = mapType == ProceduralHexMapType.Pangaea ? 1 :
-                mapType == ProceduralHexMapType.FourContinents ? 2 :
-                mapType == ProceduralHexMapType.Archipelago ? archipelagoNoiseCycles : 3;
-            landNoise = CreateNoise(noiseSeed, baseCycles, 4, 0.5f);
+                mapType == ProceduralHexMapType.FourContinents ? fourContinentsNoiseCycles :
+                mapType == ProceduralHexMapType.Archipelago ? archipelagoNoiseCycles :
+                continentsNoiseCycles;
+            landNoise = CreateNoise(noiseSeed, baseCycles, 4, 0.52f);
             detailNoise = CreateNoise(noiseSeed ^ 0x61C88647, baseCycles * 2, 3, 0.5f);
+            int landWarpCycles = Mathf.Max(2, baseCycles + 1);
+            landWarpXNoise = CreateNoise(noiseSeed ^ 0x35B27A19, landWarpCycles, 3, 0.5f);
+            landWarpZNoise = CreateNoise(noiseSeed ^ 0x5A17C9E3, landWarpCycles, 3, 0.5f);
             coastNoise = CreateNoise(
                 noiseSeed ^ 0x165667B1,
                 Mathf.Max(baseCycles * 4, mapWidth / 5),
@@ -521,7 +606,25 @@ namespace TerraIncognita.World
                 SeparateNarrowContinentConnections();
             }
 
-            if (mapType == ProceduralHexMapType.Archipelago)
+            if (mapType == ProceduralHexMapType.Continents)
+            {
+                SelectBestOrganicContinentCandidate(
+                    continentsGenerationAttempts,
+                    continentsMinMajorCount,
+                    continentsMajorMinShare,
+                    continentsMaxDominantShare,
+                    "Continents");
+            }
+            else if (mapType == ProceduralHexMapType.FourContinents)
+            {
+                SelectBestOrganicContinentCandidate(
+                    fourContinentsGenerationAttempts,
+                    fourContinentsMinMajorCount,
+                    fourContinentsMajorMinShare,
+                    fourContinentsMaxDominantShare,
+                    "FourContinents");
+            }
+            else if (mapType == ProceduralHexMapType.Archipelago)
             {
                 for (int noiseAttempt = 1;
                      noiseAttempt < archipelagoGenerationAttempts &&
@@ -552,6 +655,124 @@ namespace TerraIncognita.World
             }
 
             MarkInlandLakes();
+        }
+
+        private void SelectBestOrganicContinentCandidate(
+            int maxAttempts,
+            int requiredMajorCount,
+            float majorMinShare,
+            float maxDominantShare,
+            string label)
+        {
+            int bestAttempt = 0;
+            float bestPenalty = EvaluateContinentPenalty(
+                requiredMajorCount,
+                majorMinShare,
+                maxDominantShare,
+                out int bestMajorCount,
+                out float bestLargestShare);
+            if (bestPenalty <= 0f)
+                return;
+
+            for (int noiseAttempt = 1; noiseAttempt < maxAttempts; noiseAttempt++)
+            {
+                CreateNoiseFields(noiseAttempt);
+                GenerateHemisphereBalancedLand();
+                float penalty = EvaluateContinentPenalty(
+                    requiredMajorCount,
+                    majorMinShare,
+                    maxDominantShare,
+                    out int majorCount,
+                    out float largestShare);
+                if (penalty < bestPenalty)
+                {
+                    bestPenalty = penalty;
+                    bestAttempt = noiseAttempt;
+                    bestMajorCount = majorCount;
+                    bestLargestShare = largestShare;
+                    if (penalty <= 0f)
+                        return;
+                }
+            }
+
+            if (bestAttempt != maxAttempts - 1)
+            {
+                CreateNoiseFields(bestAttempt);
+                GenerateHemisphereBalancedLand();
+            }
+
+            if (bestPenalty > 0f)
+            {
+                Debug.LogWarning(
+                    $"[ProceduralHexWorld] {label} best candidate had {bestMajorCount} major continents " +
+                    $"(target >= {requiredMajorCount}) and largest share {bestLargestShare:P1} " +
+                    $"(limit <= {maxDominantShare:P1}).",
+                    this);
+            }
+        }
+
+        private float EvaluateContinentPenalty(
+            int requiredMajorCount,
+            float majorMinShare,
+            float maxDominantShare,
+            out int majorCount,
+            out float largestShare)
+        {
+            majorCount = 0;
+            largestShare = 1f;
+            int totalLandTiles = 0;
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    if (tiles[column, row].IsLand)
+                        totalLandTiles++;
+                }
+            }
+
+            if (totalLandTiles == 0)
+                return 100f;
+
+            var visited = new bool[mapWidth, mapHeight];
+            var frontier = new Queue<Vector2Int>();
+            int largestContinent = 0;
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    if (!tiles[column, row].IsLand || visited[column, row])
+                        continue;
+
+                    int size = 0;
+                    frontier.Enqueue(new Vector2Int(column, row));
+                    visited[column, row] = true;
+                    while (frontier.Count > 0)
+                    {
+                        Vector2Int current = frontier.Dequeue();
+                        size++;
+                        List<Vector2Int> neighbors = GetNeighbors(current.x, current.y);
+                        for (int i = 0; i < neighbors.Count; i++)
+                        {
+                            Vector2Int neighbor = neighbors[i];
+                            if (!tiles[neighbor.x, neighbor.y].IsLand || visited[neighbor.x, neighbor.y])
+                                continue;
+
+                            visited[neighbor.x, neighbor.y] = true;
+                            frontier.Enqueue(neighbor);
+                        }
+                    }
+
+                    float share = size / (float)totalLandTiles;
+                    if (share >= majorMinShare)
+                        majorCount++;
+                    largestContinent = Mathf.Max(largestContinent, size);
+                }
+            }
+
+            largestShare = largestContinent / (float)totalLandTiles;
+            float countPenalty = Mathf.Max(0, requiredMajorCount - majorCount) * 2f;
+            float sharePenalty = Mathf.Max(0f, largestShare - maxDominantShare) * 5f;
+            return countPenalty + sharePenalty;
         }
 
         private bool IsLargestIslandWithinLimit(bool logWarning = true)
@@ -623,26 +844,26 @@ namespace TerraIncognita.World
         {
             GenerateLandCandidate(0f, false, false);
             if (HasHemisphereLandShare(
-                    MinimumHemisphereLandShare,
+                    minimumHemisphereLandShare,
                     out bool northernDeficient))
             {
                 return;
             }
 
             GenerateLandCandidate(
-                MaximumHemisphereLandScoreBias,
+                maximumHemisphereLandScoreBias,
                 northernDeficient,
                 false);
             if (!HasHemisphereLandShare(
-                    MinimumHemisphereLandShare,
+                    minimumHemisphereLandShare,
                     out _))
             {
                 GenerateLandCandidate(
-                    MaximumHemisphereLandScoreBias,
+                    maximumHemisphereLandScoreBias,
                     true,
                     true);
                 if (!HasHemisphereLandShare(
-                        MinimumHemisphereLandShare,
+                        minimumHemisphereLandShare,
                         out _))
                 {
                     Debug.LogWarning(
@@ -654,13 +875,13 @@ namespace TerraIncognita.World
             }
 
             float lowBias = 0f;
-            float highBias = MaximumHemisphereLandScoreBias;
+            float highBias = maximumHemisphereLandScoreBias;
             for (int iteration = 0; iteration < 16; iteration++)
             {
                 float bias = (lowBias + highBias) * 0.5f;
                 GenerateLandCandidate(bias, northernDeficient, false);
                 if (HasHemisphereLandShare(
-                        MinimumHemisphereLandShare,
+                        minimumHemisphereLandShare,
                         out _))
                     highBias = bias;
                 else
@@ -731,6 +952,7 @@ namespace TerraIncognita.World
         private bool IsHemisphereBalancedMap()
         {
             return mapType == ProceduralHexMapType.Continents ||
+                   mapType == ProceduralHexMapType.FourContinents ||
                    mapType == ProceduralHexMapType.Archipelago;
         }
 
@@ -813,8 +1035,11 @@ namespace TerraIncognita.World
 
         private void SeparateNarrowContinentConnections()
         {
-            if (mapType != ProceduralHexMapType.Continents)
+            if (mapType != ProceduralHexMapType.Continents &&
+                mapType != ProceduralHexMapType.FourContinents)
+            {
                 return;
+            }
 
             int[,] distanceToWater = CalculateDistanceToWater();
             int[,] labels = new int[mapWidth, mapHeight];
@@ -834,7 +1059,7 @@ namespace TerraIncognita.World
                 for (int column = 0; column < mapWidth; column++)
                 {
                     if (!tiles[column, row].IsLand ||
-                        distanceToWater[column, row] <= NarrowConnectionMaximumDistanceToWater ||
+                        distanceToWater[column, row] <= narrowConnectionMaxDistanceToWater ||
                         visited[column, row])
                     {
                         continue;
@@ -853,7 +1078,7 @@ namespace TerraIncognita.World
                             Vector2Int neighbor = neighbors[i];
                             if (!tiles[neighbor.x, neighbor.y].IsLand ||
                                 distanceToWater[neighbor.x, neighbor.y] <=
-                                NarrowConnectionMaximumDistanceToWater ||
+                                narrowConnectionMaxDistanceToWater ||
                                 visited[neighbor.x, neighbor.y])
                             {
                                 continue;
@@ -924,9 +1149,9 @@ namespace TerraIncognita.World
                             labels[neighbor.x, neighbor.y] < 0 ||
                             labels[neighbor.x, neighbor.y] == labels[column, row] ||
                             distanceToWater[column, row] >
-                            NarrowConnectionMaximumDistanceToWater ||
+                            narrowConnectionMaxDistanceToWater ||
                             distanceToWater[neighbor.x, neighbor.y] >
-                            NarrowConnectionMaximumDistanceToWater)
+                            narrowConnectionMaxDistanceToWater)
                         {
                             continue;
                         }
@@ -962,7 +1187,7 @@ namespace TerraIncognita.World
                         Vector2Int neighbor = neighbors[i];
                         if (tiles[neighbor.x, neighbor.y].IsLand &&
                             distanceToWater[neighbor.x, neighbor.y] <=
-                            NarrowConnectionMaximumDistanceToWater + 1)
+                            narrowConnectionMaxDistanceToWater + 1)
                         {
                             expandedCutTiles[neighbor.x, neighbor.y] = true;
                         }
@@ -1067,8 +1292,14 @@ namespace TerraIncognita.World
                 2f * biomeDomainWarpStrength;
             float climateLatitude = Mathf.Abs(
                 (climateZ + mapDepth * 0.5f) * (2f / mapDepth) - 1f);
-            float broad = Noise01(landNoise, worldX, worldZ);
-            float detail = Noise01(detailNoise, worldX, worldZ);
+            float landWarpX = landWarpXNoise != null && landDomainWarpStrength > 0f
+                ? (Noise01(landWarpXNoise, worldX, worldZ) - 0.5f) * 2f * landDomainWarpStrength
+                : 0f;
+            float landWarpZ = landWarpZNoise != null && landDomainWarpStrength > 0f
+                ? (Noise01(landWarpZNoise, worldX, worldZ) - 0.5f) * 2f * landDomainWarpStrength
+                : 0f;
+            float broad = Noise01(landNoise, worldX + landWarpX, worldZ + landWarpZ);
+            float detail = Noise01(detailNoise, worldX + landWarpX * 0.5f, worldZ + landWarpZ * 0.5f);
             float climateBroad = Noise01(landNoise, climateX, climateZ);
             float coast = mapType == ProceduralHexMapType.Continents ||
                           mapType == ProceduralHexMapType.Pangaea ||
@@ -1204,38 +1435,16 @@ namespace TerraIncognita.World
                     float yBand = 1f - Mathf.Abs(warpedY - 0.5f) * 2f;
                     float shapeScore = xBand * (0.42f + 0.72f * yBand) +
                                        variation * 0.3f;
-                    return AddCoastIrregularity(shapeScore, coast, 0.5f, 0.55f);
+                    return AddCoastIrregularity(shapeScore, coast, pangaeaLandThreshold, pangaeaCoastIrregularity);
                 }
+                case ProceduralHexMapType.Continents:
                 case ProceduralHexMapType.FourContinents:
                 {
-                    float bestDistance = float.MaxValue;
-                    float warpX = (broad - 0.5f) * 0.08f + (detail - 0.5f) * 0.03f;
-                    float warpY = (detail - 0.5f) * 0.08f - (broad - 0.5f) * 0.03f;
-                    for (int row = 0; row < 2; row++)
-                    {
-                        for (int column = 0; column < 2; column++)
-                        {
-                            float centerX = column == 0 ? 0.26f : 0.74f;
-                            float signedDistanceX = nx - centerX;
-                            if (signedDistanceX > 0.5f)
-                                signedDistanceX -= 1f;
-                            else if (signedDistanceX < -0.5f)
-                                signedDistanceX += 1f;
-
-                            float dx = signedDistanceX * 1.05f + warpX;
-                            float dy = (ny - (row == 0 ? 0.28f : 0.72f)) * 1.15f +
-                                       warpY;
-                            bestDistance = Mathf.Min(
-                                bestDistance,
-                                Mathf.Sqrt(dx * dx + dy * dy));
-                        }
-                    }
-
-                    float shapeScore = 0.22f - bestDistance + variation * 0.1f;
-                    return AddCoastIrregularity(shapeScore, coast, 0.045f, 0.35f);
+                    float baseScore = broadNoiseWeight * broad + (1f - broadNoiseWeight) * detail;
+                    return AddCoastIrregularity(baseScore, coast, GetLandThreshold(), coastDetailStrength);
                 }
                 default:
-                    return 0.72f * broad + 0.28f * detail;
+                    return broadNoiseWeight * broad + (1f - broadNoiseWeight) * detail;
             }
         }
 
@@ -1253,10 +1462,12 @@ namespace TerraIncognita.World
         private float GetLandThreshold()
         {
             if (mapType == ProceduralHexMapType.FourContinents)
-                return 0.045f;
+                return fourContinentsLandThreshold;
             if (mapType == ProceduralHexMapType.Archipelago)
                 return archipelagoLandThreshold;
-            return mapType == ProceduralHexMapType.Continents ? 0.53f : 0.5f;
+            return mapType == ProceduralHexMapType.Continents
+                ? continentsLandThreshold
+                : pangaeaLandThreshold;
         }
 
         private static float Noise01(PeriodicTerrainNoise noise, float worldX, float worldZ)
@@ -1726,6 +1937,11 @@ namespace TerraIncognita.World
             return bestIndex;
         }
 
+        private static bool IsRiverWaterDestination(HexTile tile)
+        {
+            return tile.IsFullyWater || tile.Terrain == ProceduralHexTerrain.Lake;
+        }
+
         private int[,] CalculateDistanceToWater(bool fullyWaterTilesOnly = false)
         {
             var distances = new int[mapWidth, mapHeight];
@@ -1735,7 +1951,7 @@ namespace TerraIncognita.World
                 for (int column = 0; column < mapWidth; column++)
                 {
                     bool isWater = fullyWaterTilesOnly
-                        ? tiles[column, row].IsFullyWater
+                        ? IsRiverWaterDestination(tiles[column, row])
                         : !tiles[column, row].IsLand;
                     if (!isWater)
                     {
@@ -1812,7 +2028,7 @@ namespace TerraIncognita.World
                 inFrontier[bestPosition.x, bestPosition.y] = false;
                 if (closed[bestPosition.x, bestPosition.y])
                     continue;
-                if (tiles[bestPosition.x, bestPosition.y].IsFullyWater)
+                if (IsRiverWaterDestination(tiles[bestPosition.x, bestPosition.y]))
                 {
                     destination = bestPosition;
                     foundWater = true;
@@ -1829,6 +2045,8 @@ namespace TerraIncognita.World
                         continue;
 
                     HexTile candidate = tiles[neighbor.x, neighbor.y];
+                    if (!currentTile.IsLand && candidate.IsLand)
+                        continue;
                     float uphill = candidate.IsLand
                         ? Mathf.Max(0f, candidate.Elevation - currentTile.Elevation)
                         : 0f;
@@ -2849,12 +3067,9 @@ namespace TerraIncognita.World
 
                 Vector2Int next = tile.RiverNext;
                 Vector3 nextCenter = GetWrappedTileCenter(next, currentCenter);
-                if (tiles[next.x, next.y].IsFullyWater)
+                if (IsRiverWaterDestination(tiles[next.x, next.y]))
                 {
-                    Vector3 flowDirection = (nextCenter - currentCenter).normalized;
-                    riverMouth = nextCenter +
-                                 flowDirection *
-                                 (tileRadius * riverMouthExtensionInTileRadii);
+                    riverMouth = nextCenter;
                     riverMouth.y = riverWaterSurfaceOffset;
                     reachesWater = true;
                     break;
@@ -2877,33 +3092,69 @@ namespace TerraIncognita.World
                 currentCenter = nextCenter;
             }
 
+            if (reachesWater)
+            {
+                landPath.Add(riverMouth);
+                nodeFlows.Add(nodeFlows[nodeFlows.Count - 1]);
+            }
+
             if (landPath.Count >= 2)
             {
                 float maxCheckWidth = tileRadius * riverMouthHalfWidth;
-                if (reachesWater)
-                {
-                    landPath.Add(riverMouth);
-                    nodeFlows.Add(nodeFlows[nodeFlows.Count - 1]);
-                }
 
+                float centerlineCheckWidth = Mathf.Min(maxCheckWidth, tileRadius * 0.035f);
                 List<Vector3> macroArcPoints = BuildRiverArcPath(
                     landPath,
                     column,
                     row,
-                    maxCheckWidth,
+                    centerlineCheckWidth,
                     reachesWater,
                     confluenceIndices,
                     out List<int> curvedConfluenceIndices);
                 List<Vector3> smoothedRiverPoints = SmoothRiverPath(
                     macroArcPoints,
-                    maxCheckWidth,
+                    centerlineCheckWidth,
                     reachesWater,
                     curvedConfluenceIndices);
-                List<Vector3> riverPoints = smoothedRiverPoints;
+                List<Vector3> riverPoints = reachesWater
+                    ? ExtendRiverIntoOceanSmoothly(smoothedRiverPoints, riverMouth)
+                    : smoothedRiverPoints;
 
                 if (riverPoints.Count >= 2)
                 {
                     var halfWidths = new List<float>(riverPoints.Count);
+                    var cumulativeLengths = new float[riverPoints.Count];
+                    float totalLength = 0f;
+                    for (int i = 1; i < riverPoints.Count; i++)
+                    {
+                        totalLength += Vector3.Distance(riverPoints[i - 1], riverPoints[i]);
+                        cumulativeLengths[i] = totalLength;
+                    }
+
+                    float shorelineDistance = totalLength;
+                    if (reachesWater)
+                    {
+                        int lastLandIdx = riverPoints.Count - 1;
+                        while (lastLandIdx > 0 &&
+                               GetSurfaceHeight(riverPoints[lastLandIdx].x, riverPoints[lastLandIdx].z) <= 0f)
+                        {
+                            lastLandIdx--;
+                        }
+
+                        if (lastLandIdx < riverPoints.Count - 1)
+                        {
+                            float h0 = GetSurfaceHeight(riverPoints[lastLandIdx].x, riverPoints[lastLandIdx].z);
+                            float h1 = GetSurfaceHeight(riverPoints[lastLandIdx + 1].x, riverPoints[lastLandIdx + 1].z);
+                            float frac = h0 > 0f
+                                ? Mathf.Clamp01(h0 / Mathf.Max(0.0001f, h0 - h1))
+                                : 0f;
+                            shorelineDistance = Mathf.Lerp(
+                                cumulativeLengths[lastLandIdx],
+                                cumulativeLengths[lastLandIdx + 1],
+                                frac);
+                        }
+                    }
+
                     float minHalfWidth = tileRadius * riverHeadwaterHalfWidth;
                     float maxHalfWidth = tileRadius * riverMouthHalfWidth;
                     float confluenceWidthScale = 1f;
@@ -2928,7 +3179,9 @@ namespace TerraIncognita.World
 
                     for (int i = 0; i < riverPoints.Count; i++)
                     {
-                        float t = i / (float)(riverPoints.Count - 1);
+                        float t = totalLength > 0.0001f
+                            ? cumulativeLengths[i] / totalLength
+                            : i / (float)(riverPoints.Count - 1);
                         float flowIndex = t * (nodeFlows.Count - 1);
                         int f0 = Mathf.Clamp(Mathf.FloorToInt(flowIndex), 0, nodeFlows.Count - 1);
                         int f1 = Mathf.Clamp(f0 + 1, 0, nodeFlows.Count - 1);
@@ -2946,7 +3199,21 @@ namespace TerraIncognita.World
                         halfWidths.Add(baseWidth * flowFactor * joinTaper);
                     }
 
-                    builder.AddVariableWidthRibbon(riverPoints, halfWidths);
+                    float fadeStartDistance = -1f;
+                    if (reachesWater)
+                    {
+                        fadeStartDistance = shorelineDistance;
+                    }
+                    else if (joinsMainstem)
+                    {
+                        fadeStartDistance = Mathf.Max(0f, totalLength - tileRadius * 0.35f);
+                    }
+
+                    builder.AddVariableWidthRibbon(
+                        riverPoints,
+                        halfWidths,
+                        fadeStartDistance,
+                        GetRiverSurfaceHeightAt);
                     if (curvedRiverSegments != null)
                     {
                         for (int i = 0; i < riverPoints.Count - 1; i++)
@@ -3015,7 +3282,7 @@ namespace TerraIncognita.World
                     return false;
 
                 HexTile nextTile = tiles[next.x, next.y];
-                if (nextTile.IsFullyWater)
+                if (IsRiverWaterDestination(nextTile))
                 {
                     reachesWater = true;
                     reachedEnd = true;
@@ -3109,6 +3376,7 @@ namespace TerraIncognita.World
             var random = new System.Random(randomSeed);
             var curvedPath = new List<Vector3>();
             int currentIndex = 0;
+            int alternatingSide = random.Next(0, 2) == 0 ? -1 : 1;
             curvedPath.Add(landPath[0]);
 
             while (currentIndex < landPath.Count - 1)
@@ -3144,15 +3412,15 @@ namespace TerraIncognita.World
                 float targetAngle = Mathf.Lerp(
                     riverMinimumBendAngle * meanderStrength,
                     riverMaximumBendAngle,
-                    (float)random.NextDouble() * meanderStrength);
-                int preferredSide = random.Next(0, 2) == 0 ? -1 : 1;
+                    (0.35f + (float)random.NextDouble() * 0.65f) * meanderStrength);
+                int preferredSide = alternatingSide;
+                alternatingSide = -alternatingSide;
                 List<Vector3> bestArc = null;
                 float bestScore = float.MaxValue;
                 float minimumAngle = reachesWater &&
                                      nextIndex == landPath.Count - 1
-                    ? riverMinimumBendAngle * 0.2f * meanderStrength
-                    : riverMinimumBendAngle * meanderStrength;
-                minimumAngle = Mathf.Max(1f, minimumAngle);
+                    ? Mathf.Max(6f, riverMinimumBendAngle * 0.25f * meanderStrength)
+                    : Mathf.Max(8f, riverMinimumBendAngle * 0.45f * meanderStrength);
                 for (int angleStep = 0; angleStep < riverArcSearchAttempts; angleStep++)
                 {
                     float angle = Mathf.Max(
@@ -3278,6 +3546,180 @@ namespace TerraIncognita.World
                 : SmoothRiverPathSegment(points, riverHalfWidth, reachesWater);
         }
 
+        private List<Vector3> ExtendRiverIntoOceanSmoothly(
+            List<Vector3> points,
+            Vector3 waterTarget)
+        {
+            if (points == null || points.Count < 2)
+                return points;
+
+            int lastLandIndex = points.Count - 1;
+            while (lastLandIndex > 0 &&
+                   GetSurfaceHeight(points[lastLandIndex].x, points[lastLandIndex].z) <= 0f)
+            {
+                lastLandIndex--;
+            }
+
+            var extended = new List<Vector3>(lastLandIndex + 12);
+            for (int i = 0; i <= lastLandIndex; i++)
+                extended.Add(points[i]);
+
+            Vector3 anchor = extended[extended.Count - 1];
+            float desiredExtension = Mathf.Max(
+                tileRadius * 0.45f,
+                tileRadius * riverMouthExtensionInTileRadii);
+
+            Vector3 mouthTarget = waterTarget;
+            mouthTarget.y = riverWaterSurfaceOffset;
+            if (lastLandIndex < points.Count - 1)
+            {
+                float walked = 0f;
+                Vector3 prev = anchor;
+                for (int i = lastLandIndex + 1; i < points.Count; i++)
+                {
+                    Vector3 candidate = points[i];
+                    Vector3 delta = candidate - prev;
+                    delta.y = 0f;
+                    float segLen = delta.magnitude;
+                    if (walked + segLen >= desiredExtension && segLen > 0.0001f)
+                    {
+                        float frac = Mathf.Clamp01((desiredExtension - walked) / segLen);
+                        Vector3 interp = Vector3.Lerp(prev, candidate, frac);
+                        if (GetSurfaceHeight(interp.x, interp.z) <= -0.01f)
+                        {
+                            mouthTarget = interp;
+                            mouthTarget.y = riverWaterSurfaceOffset;
+                            break;
+                        }
+                    }
+
+                    walked += segLen;
+                    prev = candidate;
+                }
+            }
+
+            Vector3 toTarget = mouthTarget - anchor;
+            toTarget.y = 0f;
+            float chordDist = toTarget.magnitude;
+            if (chordDist < 0.0001f)
+            {
+                toTarget = waterTarget - anchor;
+                toTarget.y = 0f;
+                chordDist = toTarget.magnitude;
+                if (chordDist < 0.0001f)
+                    return points;
+                mouthTarget = waterTarget;
+                mouthTarget.y = riverWaterSurfaceOffset;
+            }
+
+            Vector3 toTargetDir = toTarget / chordDist;
+            Vector3 mouthDir = toTargetDir;
+            float gradEps = Mathf.Max(0.05f, tileRadius * 0.12f);
+            float gradX = GetSurfaceHeight(anchor.x + gradEps, anchor.z) -
+                          GetSurfaceHeight(anchor.x - gradEps, anchor.z);
+            float gradZ = GetSurfaceHeight(anchor.x, anchor.z + gradEps) -
+                          GetSurfaceHeight(anchor.x, anchor.z - gradEps);
+            Vector3 coastInwardDir = new Vector3(-gradX, 0f, -gradZ);
+            if (coastInwardDir.sqrMagnitude > 0.000001f)
+            {
+                coastInwardDir.Normalize();
+                if (Vector3.Dot(coastInwardDir, toTargetDir) > 0.15f)
+                {
+                    mouthDir = Vector3.Lerp(toTargetDir, coastInwardDir, 0.7f);
+                    mouthDir.y = 0f;
+                    mouthDir = mouthDir.sqrMagnitude > 0.0001f
+                        ? mouthDir.normalized
+                        : toTargetDir;
+                }
+            }
+
+            float targetExtendDist = Mathf.Max(chordDist, desiredExtension);
+            Vector3 alignedTarget = anchor + mouthDir * targetExtendDist;
+            if (GetSurfaceHeight(alignedTarget.x, alignedTarget.z) <= 0f)
+            {
+                mouthTarget = alignedTarget;
+                mouthTarget.y = riverWaterSurfaceOffset;
+                chordDist = targetExtendDist;
+                toTargetDir = mouthDir;
+            }
+
+            Vector3 startDir = toTargetDir;
+            if (lastLandIndex > 0)
+            {
+                int tangentRefIndex = Mathf.Max(0, lastLandIndex - 2);
+                Vector3 incoming = anchor - points[tangentRefIndex];
+                incoming.y = 0f;
+                if (incoming.sqrMagnitude < 0.0001f)
+                {
+                    incoming = anchor - points[lastLandIndex - 1];
+                    incoming.y = 0f;
+                }
+
+                if (incoming.sqrMagnitude > 0.0001f)
+                {
+                    incoming.Normalize();
+                    float alignment = Vector3.Dot(incoming, toTargetDir);
+                    if (alignment < 0.45f)
+                    {
+                        float blend = Mathf.InverseLerp(-1f, 0.45f, alignment);
+                        startDir = Vector3.Lerp(toTargetDir, incoming, blend * 0.55f);
+                        startDir.y = 0f;
+                        startDir = startDir.sqrMagnitude > 0.0001f
+                            ? startDir.normalized
+                            : toTargetDir;
+                    }
+                    else
+                    {
+                        startDir = incoming;
+                    }
+                }
+            }
+
+            float tangentScale = chordDist * 0.55f;
+            Vector3 tangent0 = startDir * tangentScale;
+            Vector3 tangent1 = mouthDir * tangentScale;
+            int steps = Mathf.Max(6, Mathf.CeilToInt(chordDist / Mathf.Max(0.04f, tileRadius * 0.06f)));
+            for (int step = 1; step <= steps; step++)
+            {
+                float t = step / (float)steps;
+                float t2 = t * t;
+                float t3 = t2 * t;
+                float h00 = 2f * t3 - 3f * t2 + 1f;
+                float h10 = t3 - 2f * t2 + t;
+                float h01 = -2f * t3 + 3f * t2;
+                float h11 = t3 - t2;
+                Vector3 nextPoint = h00 * anchor +
+                                    h10 * tangent0 +
+                                    h01 * mouthTarget +
+                                    h11 * tangent1;
+                float targetWaterY = Mathf.Lerp(
+                    anchor.y,
+                    riverWaterSurfaceOffset,
+                    Mathf.SmoothStep(0f, 1f, t));
+                nextPoint.y = Mathf.Max(
+                    GetRiverSurfaceHeightAt(nextPoint.x, nextPoint.z),
+                    targetWaterY);
+                extended.Add(nextPoint);
+            }
+
+            float extraStretch = Mathf.Max(
+                tileRadius * 0.25f,
+                desiredExtension - chordDist);
+            int extraSteps = Mathf.Max(3, Mathf.CeilToInt(extraStretch / Mathf.Max(0.05f, tileRadius * 0.08f)));
+            for (int step = 1; step <= extraSteps; step++)
+            {
+                float frac = step / (float)extraSteps;
+                Vector3 candidate = mouthTarget + mouthDir * (extraStretch * frac);
+                if (GetSurfaceHeight(candidate.x, candidate.z) > 0f)
+                    break;
+
+                candidate.y = riverWaterSurfaceOffset;
+                extended.Add(candidate);
+            }
+
+            return extended;
+        }
+
         private List<Vector3> SmoothRiverPathSegment(
             List<Vector3> points,
             float riverHalfWidth,
@@ -3286,8 +3728,23 @@ namespace TerraIncognita.World
             if (points.Count < 3)
                 return points;
 
+            List<Vector3> workingPoints = new List<Vector3>(points);
+            for (int pass = 0; pass < riverCornerSmoothingPasses; pass++)
+            {
+                var nextPass = new List<Vector3>(workingPoints.Count) { workingPoints[0] };
+                for (int i = 1; i < workingPoints.Count - 1; i++)
+                {
+                    Vector3 smoothed = workingPoints[i - 1] * 0.22f +
+                                       workingPoints[i] * 0.56f +
+                                       workingPoints[i + 1] * 0.22f;
+                    nextPass.Add(GetRiverSurfacePoint(smoothed));
+                }
+                nextPass.Add(workingPoints[workingPoints.Count - 1]);
+                workingPoints = nextPass;
+            }
+
             List<Vector3> controlPoints = ResampleRiverPath(
-                points,
+                workingPoints,
                 Mathf.Max(tileRadius * riverSplineSampleSpacingInTileRadii, 0.05f));
             float[] tangentScales =
             {
@@ -3529,12 +3986,58 @@ namespace TerraIncognita.World
             return center;
         }
 
+        private float SampleTerrainMeshHeight(float worldX, float worldZ)
+        {
+            int segmentsX = mapWidth * renderSubdivisions;
+            int segmentsZ = mapHeight * renderSubdivisions;
+            if (segmentsX <= 0 || segmentsZ <= 0 || worldWidth <= 0f || mapDepth <= 0f)
+                return GetSurfaceHeight(worldX, worldZ);
+
+            float stepX = worldWidth / segmentsX;
+            float stepZ = mapDepth / segmentsZ;
+            float startX = -worldWidth * 0.5f;
+            float startZ = -mapDepth * 0.5f;
+            float wrappedX = Mathf.Repeat(worldX - startX, worldWidth);
+            float fx = wrappedX / stepX;
+            float fz = Mathf.Clamp((worldZ - startZ) / stepZ, 0f, segmentsZ - 0.0001f);
+            int col = Mathf.Clamp(Mathf.FloorToInt(fx), 0, segmentsX - 1);
+            int row = Mathf.Clamp(Mathf.FloorToInt(fz), 0, segmentsZ - 1);
+            float u = Mathf.Clamp01(fx - col);
+            float v = Mathf.Clamp01(fz - row);
+
+            float x0 = startX + col * stepX;
+            float x1 = x0 + stepX;
+            float z0 = startZ + row * stepZ;
+            float z1 = z0 + stepZ;
+
+            float hTL = GetSurfaceHeight(x0, z1);
+            float hBR = GetSurfaceHeight(x1, z0);
+            if (u + v <= 1f)
+            {
+                float hBL = GetSurfaceHeight(x0, z0);
+                return hBL + u * (hBR - hBL) + v * (hTL - hBL);
+            }
+
+            float hTR = GetSurfaceHeight(x1, z1);
+            return hTR + (1f - u) * (hTL - hTR) + (1f - v) * (hBR - hTR);
+        }
+
+        private float GetRiverSurfaceHeightAt(float worldX, float worldZ)
+        {
+            float surfaceHeight = Mathf.Max(
+                GetSurfaceHeight(worldX, worldZ),
+                SampleTerrainMeshHeight(worldX, worldZ));
+            if (surfaceHeight <= 0f)
+                return riverWaterSurfaceOffset;
+
+            float landBlend = Mathf.SmoothStep(0f, 0.08f, surfaceHeight);
+            float offset = Mathf.Lerp(riverWaterSurfaceOffset, riverLandSurfaceOffset, landBlend);
+            return Mathf.Max(riverWaterSurfaceOffset, surfaceHeight + offset);
+        }
+
         private Vector3 GetRiverSurfacePoint(Vector3 point)
         {
-            float surfaceHeight = GetSurfaceHeight(point.x, point.z);
-            point.y = surfaceHeight > 0.02f
-                ? surfaceHeight + riverLandSurfaceOffset
-                : riverWaterSurfaceOffset;
+            point.y = GetRiverSurfaceHeightAt(point.x, point.z);
             return point;
         }
 
@@ -4384,17 +4887,26 @@ namespace TerraIncognita.World
             public void AddVariableWidthRibbon(
                 IList<Vector3> points,
                 IList<float> halfWidths,
-                bool fadeEnd = false)
+                float fadeStartDistance = -1f,
+                Func<float, float, float> getMinimumHeight = null)
             {
                 if (points.Count < 2 || halfWidths == null || halfWidths.Count != points.Count)
                     return;
 
-                int firstVertex = vertices.Count;
+                float totalLength = 0f;
+                for (int i = 1; i < points.Count; i++)
+                    totalLength += Vector3.Distance(points[i - 1], points[i]);
+
+                var leftVerts = new Vector3[points.Count];
+                var rightVerts = new Vector3[points.Count];
+                var alphas = new float[points.Count];
+                var lengths = new float[points.Count];
                 float cumulativeLength = 0f;
                 for (int i = 0; i < points.Count; i++)
                 {
                     if (i > 0)
                         cumulativeLength += Vector3.Distance(points[i - 1], points[i]);
+                    lengths[i] = cumulativeLength;
 
                     int previousIndex = Mathf.Max(0, i - 1);
                     int nextIndex = Mathf.Min(points.Count - 1, i + 1);
@@ -4408,21 +4920,64 @@ namespace TerraIncognita.World
                         direction.y = 0f;
                     }
 
-                    float t = i / (float)(points.Count - 1);
-                    float alpha = fadeEnd
-                        ? 1f - Mathf.SmoothStep(0.84f, 1f, t)
-                        : 1f;
-                    float widthScale = fadeEnd
-                        ? Mathf.Lerp(1f, 0.55f, Mathf.SmoothStep(0.84f, 1f, t))
+                    alphas[i] = fadeStartDistance >= 0f && totalLength > fadeStartDistance + 0.0001f
+                        ? 1f - Mathf.SmoothStep(fadeStartDistance, totalLength, cumulativeLength)
                         : 1f;
                     Vector3 side = Vector3.Cross(direction.normalized, Vector3.up) *
-                                   (halfWidths[i] * widthScale);
-                    vertices.Add(points[i] - side);
-                    vertices.Add(points[i] + side);
-                    colors.Add(new Color(1f, 1f, 1f, alpha));
-                    colors.Add(new Color(1f, 1f, 1f, alpha));
-                    uvs.Add(new Vector2(0f, cumulativeLength));
-                    uvs.Add(new Vector2(1f, cumulativeLength));
+                                   halfWidths[i];
+                    Vector3 left = points[i] - side;
+                    Vector3 right = points[i] + side;
+                    if (getMinimumHeight != null)
+                    {
+                        left.y = Mathf.Max(left.y, getMinimumHeight(left.x, left.z));
+                        right.y = Mathf.Max(right.y, getMinimumHeight(right.x, right.z));
+                    }
+
+                    leftVerts[i] = left;
+                    rightVerts[i] = right;
+                }
+
+                if (getMinimumHeight != null)
+                {
+                    for (int i = 0; i < points.Count - 1; i++)
+                    {
+                        Vector3 midLeft = (leftVerts[i] + leftVerts[i + 1]) * 0.5f;
+                        float leftDeficit = getMinimumHeight(midLeft.x, midLeft.z) - midLeft.y;
+                        if (leftDeficit > 0f)
+                        {
+                            leftVerts[i].y += leftDeficit;
+                            leftVerts[i + 1].y += leftDeficit;
+                        }
+
+                        Vector3 midRight = (rightVerts[i] + rightVerts[i + 1]) * 0.5f;
+                        float rightDeficit = getMinimumHeight(midRight.x, midRight.z) - midRight.y;
+                        if (rightDeficit > 0f)
+                        {
+                            rightVerts[i].y += rightDeficit;
+                            rightVerts[i + 1].y += rightDeficit;
+                        }
+
+                        Vector3 midCenter = (leftVerts[i] + rightVerts[i] + leftVerts[i + 1] + rightVerts[i + 1]) * 0.25f;
+                        float centerDeficit = getMinimumHeight(midCenter.x, midCenter.z) - midCenter.y;
+                        if (centerDeficit > 0f)
+                        {
+                            leftVerts[i].y += centerDeficit;
+                            rightVerts[i].y += centerDeficit;
+                            leftVerts[i + 1].y += centerDeficit;
+                            rightVerts[i + 1].y += centerDeficit;
+                        }
+                    }
+                }
+
+                int firstVertex = vertices.Count;
+                for (int i = 0; i < points.Count; i++)
+                {
+                    vertices.Add(leftVerts[i]);
+                    vertices.Add(rightVerts[i]);
+                    colors.Add(new Color(1f, 1f, 1f, alphas[i]));
+                    colors.Add(new Color(1f, 1f, 1f, alphas[i]));
+                    uvs.Add(new Vector2(0f, lengths[i]));
+                    uvs.Add(new Vector2(1f, lengths[i]));
                 }
 
                 for (int i = 0; i < points.Count - 1; i++)

@@ -430,16 +430,37 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9329959151d566542a4695e7d19176ff, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.ProceduralHexWorld
+  worldConfig: {fileID: 0}
   mapSize: 4
-  mapType: 3
-  seed: 581257
+  mapType: 0
+  seed: 577279
   playerCount: 6
+  landDomainWarpStrength: 6.5
+  coastDetailStrength: 0.16
+  broadNoiseWeight: 0.72
+  minimumHemisphereLandShare: 0.3
+  maximumHemisphereLandScoreBias: 0.8
+  narrowConnectionMaxDistanceToWater: 3
+  continentsNoiseCycles: 3
+  continentsLandThreshold: 0.53
+  continentsMinMajorCount: 2
+  continentsMajorMinShare: 0.3
+  continentsMaxDominantShare: 0.5
+  continentsGenerationAttempts: 28
+  fourContinentsNoiseCycles: 5
+  fourContinentsLandThreshold: 0.535
+  fourContinentsMinMajorCount: 4
+  fourContinentsMajorMinShare: 0.085
+  fourContinentsMaxDominantShare: 0.38
+  fourContinentsGenerationAttempts: 36
+  fourContinentsHumidityBoost: 0.14
+  fourContinentsClimateNoiseCycles: 4
   archipelagoMaxIslandShare: 0.1
   archipelagoLandThreshold: 0.54
   archipelagoNoiseCycles: 12
   archipelagoGenerationAttempts: 16
-  fourContinentsHumidityBoost: 0.14
-  fourContinentsClimateNoiseCycles: 4
+  pangaeaLandThreshold: 0.5
+  pangaeaCoastIrregularity: 0.55
   tileRadius: 1
   renderSubdivisions: 5
   generateOnStart: 1
@@ -491,6 +512,7 @@ MonoBehaviour:
   riverMinimumBendAngle: 25
   riverMaximumBendAngle: 90
   riverBendSearchStepDegrees: 10
+  riverCornerSmoothingPasses: 2
   riverMouthExtensionInTileRadii: 0.45
   riverLandSurfaceOffset: 0.032
   riverWaterSurfaceOffset: 0.028

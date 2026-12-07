@@ -57,7 +57,7 @@ Shader "TerraIncognita/RiverWater"
             {
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
-                float4 color : TEXCOORD4;
+                float4 color : COLOR;
                 float2 uv : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
