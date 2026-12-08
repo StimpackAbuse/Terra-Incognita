@@ -25,10 +25,13 @@ namespace TerraIncognita.Unit
     {
         [SerializeField] private int navPriority = 50;
         [SerializeField] private int navPriorityDuringStop = 100;
+        [SerializeField] private bool applyTerrainSpeedModifiers = true;
+        [SerializeField, Range(0.05f, 1f)] private float terrainSpeedUpdateInterval = 0.2f;
         private NavMeshAgent agent;
         private Unit unit, lastTarget, currentTarget;
         private PeriodicTerrainWorld periodicWorld;
         private ProceduralHexWorld hexWorld;
+        private float nextTerrainSpeedUpdateTime;
 
         // 폴백 이동 제어 변수
         private bool isFallbackMoving, patrolMovingToEnd;
@@ -130,6 +133,7 @@ namespace TerraIncognita.Unit
             if (agent != null && agent.isOnNavMesh)
             {
                 SetAvoidancePriority();
+                UpdateTerrainSpeedModifier();
             }
             if (currentTarget != null)
             {
@@ -370,6 +374,19 @@ namespace TerraIncognita.Unit
             }
         }
 
+        private void UpdateTerrainSpeedModifier()
+        {
+            if (!applyTerrainSpeedModifiers || hexWorld == null || unit == null || unit.Data == null)
+                return;
+
+            if (Time.time < nextTerrainSpeedUpdateTime)
+                return;
+
+            nextTerrainSpeedUpdateTime = Time.time + terrainSpeedUpdateInterval;
+            float speedMultiplier = hexWorld.GetMovementSpeedMultiplier(transform.position);
+            agent.speed = unit.Data.MoveSpeed * speedMultiplier;
+        }
+
         protected virtual void AttackTarget(Unit target)
         {
             if (target == null || lastTarget == target)
@@ -450,7 +467,67 @@ namespace TerraIncognita.Unit
                 //agent.radius = data.Radius;
                 agent.autoBraking = true;
                 agent.updateRotation = true;
+                ApplyTraversalAreaMask(data);
             }
+        }
+
+        private void ApplyTraversalAreaMask(UnitData data)
+        {
+            if (agent == null || data == null)
+                return;
+
+            int walkableArea = 0;
+            int wetlandArea = hexWorld != null ? hexWorld.WetlandNavAreaIndex : NavMesh.GetAreaFromName("Wetland");
+            int fordArea = hexWorld != null ? hexWorld.FordNavAreaIndex : NavMesh.GetAreaFromName("Ford");
+            int passArea = hexWorld != null ? hexWorld.MountainPassNavAreaIndex : NavMesh.GetAreaFromName("MountainPass");
+            int polarIceArea = hexWorld != null ? hexWorld.PolarIceNavAreaIndex : NavMesh.GetAreaFromName("PolarIce");
+            int riverArea = hexWorld != null ? hexWorld.RiverNavAreaIndex : NavMesh.GetAreaFromName("River");
+            int waterArea = hexWorld != null ? hexWorld.WaterNavAreaIndex : NavMesh.GetAreaFromName("Water");
+
+            int mask = 0;
+            switch (data.MovementDomain)
+            {
+                case UnitMovementDomain.Naval:
+                    mask |= AreaBit(waterArea);
+                    if (data.CanEnterShallows)
+                        mask |= AreaBit(fordArea);
+                    if (data.CanCrossRivers)
+                        mask |= AreaBit(riverArea);
+                    if (data.CanCrossPolarIce)
+                        mask |= AreaBit(polarIceArea);
+                    break;
+
+                case UnitMovementDomain.Amphibious:
+                    mask |= AreaBit(walkableArea);
+                    mask |= AreaBit(wetlandArea);
+                    mask |= AreaBit(fordArea);
+                    mask |= AreaBit(passArea);
+                    mask |= AreaBit(waterArea);
+                    if (data.CanCrossRivers)
+                        mask |= AreaBit(riverArea);
+                    if (data.CanCrossPolarIce)
+                        mask |= AreaBit(polarIceArea);
+                    break;
+
+                default: // UnitMovementDomain.Land
+                    mask |= AreaBit(walkableArea);
+                    mask |= AreaBit(wetlandArea);
+                    mask |= AreaBit(fordArea);
+                    mask |= AreaBit(passArea);
+                    if (data.CanCrossRivers)
+                        mask |= AreaBit(riverArea);
+                    if (data.CanCrossPolarIce)
+                        mask |= AreaBit(polarIceArea);
+                    break;
+            }
+
+            if (mask != 0)
+                agent.areaMask = mask;
+        }
+
+        private static int AreaBit(int areaIndex)
+        {
+            return areaIndex >= 0 && areaIndex <= 31 ? 1 << areaIndex : 0;
         }
 
         /// <summary>
@@ -474,9 +551,10 @@ namespace TerraIncognita.Unit
             // 1. NavMeshAgent가 NavMesh 위에 유효하게 배치되어 있는지 확인
             if (agent != null)
             {
+                int areaMask = agent.areaMask != 0 ? agent.areaMask : NavMesh.AllAreas;
                 if (!agent.isOnNavMesh)
                 {
-                    if (NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 2.0f, NavMesh.AllAreas))
+                    if (NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 2.0f, areaMask))
                     {
                         agent.Warp(hit.position);
                     }
@@ -486,7 +564,7 @@ namespace TerraIncognita.Unit
                 {
                     Vector3 targetPos = navigationDestination;
                     bool sampledDestination = NavMesh.SamplePosition(
-                        navigationDestination, out NavMeshHit destHit, 3.0f, NavMesh.AllAreas);
+                        navigationDestination, out NavMeshHit destHit, 3.0f, areaMask);
                     if (sampledDestination)
                     {
                         targetPos = destHit.position;

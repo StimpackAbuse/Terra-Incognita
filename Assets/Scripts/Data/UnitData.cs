@@ -2,6 +2,13 @@ using UnityEngine;
 
 namespace TerraIncognita.Data
 {
+    public enum UnitMovementDomain
+    {
+        Land,
+        Naval,
+        Amphibious
+    }
+
     /// <summary>
     /// 유닛의 정적 설정 데이터를 정의하는 ScriptableObject입니다.
     /// GDD 28장의 '데이터와 런타임 상태 분리' 원칙을 준수합니다.
@@ -35,6 +42,18 @@ namespace TerraIncognita.Data
         [Tooltip("유닛 충돌 및 점유 반경")]
         [SerializeField] private float radius = 0.5f;
 
+        [Tooltip("유닛 이동 영역 (지상 / 해상 / 수륙양용)")]
+        [SerializeField] private UnitMovementDomain movementDomain = UnitMovementDomain.Land;
+
+        [Tooltip("강(River) 구역을 직접 도하/항해할 수 있는지 여부. false인 경우 여울(Ford) 등을 통해서만 이동합니다.")]
+        [SerializeField] private bool canCrossRivers = true;
+
+        [Tooltip("해상 유닛이 연안 여울(Ford/Shallows) 구역에 진입할 수 있는지 여부")]
+        [SerializeField] private bool canEnterShallows = true;
+
+        [Tooltip("극지 빙하(PolarIce) 구역을 통과할 수 있는지 여부 (쇄빙선 등)")]
+        [SerializeField] private bool canCrossPolarIce = false;
+
         [Header("전투 및 공격 스펙")]
         [SerializeField] private float attackRange = 3f;
         [Tooltip("거리 내에서 자동으로 적을 발견하는 범위")]
@@ -53,6 +72,10 @@ namespace TerraIncognita.Data
         public float Acceleration => acceleration;
         public float StoppingDistance => stoppingDistance;
         public float Radius => radius;
+        public UnitMovementDomain MovementDomain => movementDomain;
+        public bool CanCrossRivers => canCrossRivers;
+        public bool CanEnterShallows => canEnterShallows;
+        public bool CanCrossPolarIce => canCrossPolarIce;
         public float AttackRange => attackRange;
         public float SenseRange => Mathf.Max(0f, senseRange);
         public float TrackingRange => Mathf.Max(SenseRange, trackingRange);

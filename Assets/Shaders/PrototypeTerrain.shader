@@ -392,11 +392,14 @@ Shader "TerraIncognita/PrototypeTerrain"
                         input.positionWS.y);
                     // Only apply elevation snow on actual mountain/hill peaks or cool highlands,
                     // not on flat warm inland plains.
+                    half glacierMask = smoothstep(0.25h, 0.75h, saturate(input.color.g));
                     half peakOrCoolMask = saturate(max(
                         smoothstep(_HillRidgeStart - 0.06h, _MountainRidgeStart + 0.04h, ridge),
                         smoothstep(0.55h, 0.22h, temperature)));
-                    half snowWeight = saturate(max(tempSnow, heightSnow * peakOrCoolMask)) *
-                        (1.0h - coastalSnowMask * _CoastalSnowSuppression * polarCoastFactor);
+                    half snowWeight = saturate(max(
+                        max(tempSnow, heightSnow * peakOrCoolMask) *
+                        (1.0h - coastalSnowMask * _CoastalSnowSuppression * polarCoastFactor),
+                        glacierMask));
                     half slopeRock = smoothstep(
                         _SlopeStart,
                         max(_SlopeEnd, _SlopeStart + 0.02h),
@@ -503,9 +506,10 @@ Shader "TerraIncognita/PrototypeTerrain"
                         SampleBiomeTexture(TEXTURE2D_ARGS(_WetlandTex, sampler_GrasslandTex), biomeUv, macroNoise),
                         wetlandWeight);
 
+                    half3 glacierTint = lerp(_SnowColor.rgb, _SnowColor.rgb * half3(0.78h, 0.92h, 1.0h), glacierMask * 0.85h);
                     half3 specialTexture =
                         SampleBiomeTexture(TEXTURE2D_ARGS(_SnowTex, sampler_GrasslandTex), biomeUv, macroNoise) *
-                            _SnowColor.rgb * snowWeight * specialScale +
+                            glacierTint * snowWeight * specialScale +
                         SampleBiomeTexture(TEXTURE2D_ARGS(_MountainRockTex, sampler_GrasslandTex), biomeUv, macroNoise) *
                             _RockColor.rgb * mountainWeight * specialScale +
                         SampleBiomeTexture(TEXTURE2D_ARGS(_AlpineTex, sampler_GrasslandTex), biomeUv, macroNoise) *

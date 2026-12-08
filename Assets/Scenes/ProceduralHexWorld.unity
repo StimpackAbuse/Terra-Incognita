@@ -433,7 +433,7 @@ MonoBehaviour:
   worldConfig: {fileID: 0}
   mapSize: 4
   mapType: 0
-  seed: 1598324
+  seed: 1534911
   playerCount: 6
   landDomainWarpStrength: 6.5
   coastDetailStrength: 0.16
@@ -551,6 +551,104 @@ MonoBehaviour:
   continentsMinimumRiverPathSpacing: 3
   enableTributaries: 1
   tributaryDensity: 0.65
+  enableMountainRanges: 1
+  mountainRangeCount: 8
+  mountainRangeMinLength: 6
+  mountainRangeMaxLength: 16
+  mountainRangeWidthInTiles: 1.65
+  mountainRangeHeight: 1.95
+  mountainRangeRidgeSharpness: 2.1
+  mountainRangeCurvature: 0.58
+  mountainRangeWarpStrength: 2.8
+  mountainRangeBranchChance: 0.28
+  mountainRangeCoastMargin: 1
+  mountainRangeTileThreshold: 0.45
+  mountainFoothillThreshold: 0.22
+  enableCanyonPasses: 1
+  maxPassesPerRange: 2
+  canyonPassFrequency: 0.7
+  canyonPassWidthInTiles: 1.15
+  canyonPassFloorHeight: 0.48
+  canyonPassCarveStrength: 0.88
+  ensureLandmassConnectivity: 1
+  minRegionTilesForAutoPass: 6
+  enableCoastalCliffs: 1
+  coastalCliffCoverage: 0.36
+  coastalCliffNoiseCycles: 7
+  coastalCliffHeight: 0.62
+  coastalCliffSteepness: 3.2
+  excludeCliffsNearRiverMouths: 1
+  excludeCliffsNearFords: 1
+  enablePolarGlaciers: 1
+  polarGlacierLatitudeStart: 0.85
+  polarGlacierEdgeNoiseStrength: 0.055
+  polarGlacierDensity: 0.72
+  polarGlacierHeight: 0.95
+  polarIcebergScale: 0.85
+  polarGlacierTransitionWidth: 0.045
+  polarGlacierColor: {r: 0.82, g: 0.93, b: 0.99, a: 1}
+  polarGlaciersWalkable: 0
+  enablePlateausAndBasins: 1
+  landformNoiseCycles: 4
+  plateauThreshold: 0.68
+  plateauHeight: 0.58
+  plateauEdgeSharpness: 2.6
+  basinThreshold: 0.32
+  basinDepth: 0.24
+  basinMinElevation: 0.12
+  basinHumidityBoost: 0.16
+  enableWetlands: 1
+  wetlandDensity: 0.42
+  wetlandRiverAffinity: 0.72
+  wetlandMinHumidity: 0.52
+  wetlandMaxElevation: 0.62
+  wetlandFlattenHeight: 0.16
+  enableFordsAndShallows: 1
+  coastalShallowsDensity: 0.32
+  maxShallowBridgeWidth: 2
+  fordShallowHeight: 0.045
+  riverFordSpacing: 4
+  riversRequireFords: 0
+  autoBuildNavMesh: 1
+  generateTerrainColliders: 1
+  navMeshRebuildDelay: 0.35
+  overrideNavMeshBuildSettings: 1
+  navMeshAgentRadius: 0.15
+  navMeshAgentHeight: 1.8
+  navMeshMaxWalkableSlope: 55
+  navMeshMaxStepHeight: 0.85
+  navMeshVoxelSize: 0.08
+  walkableSeaLevel: 0
+  mountainObstacleMinHeight: 2.25
+  mountainObstacleSlope: 52
+  mountainNavObstacleThreshold: 0.42
+  coastalCliffNavSlope: 48
+  canyonPassNavThreshold: 0.32
+  wetlandNavThreshold: 0.35
+  bakeFordNavArea: 0
+  fordNavThreshold: 0.32
+  polarGlacierNavThreshold: 0.4
+  riverNavWidthMultiplier: 1.05
+  riverNavMinHalfWidth: 0.08
+  applyNavMeshAreaCosts: 1
+  wetlandNavAreaIndex: 3
+  wetlandNavAreaCost: 2.5
+  fordNavAreaIndex: 4
+  fordNavAreaCost: 1.6
+  mountainPassNavAreaIndex: 5
+  mountainPassNavAreaCost: 1.3
+  polarIceNavAreaIndex: 6
+  polarIceNavAreaCost: 3
+  riverNavAreaIndex: 7
+  riverNavAreaCost: 2.2
+  waterNavAreaIndex: 8
+  waterNavAreaCost: 1
+  wetlandSpeedMultiplier: 0.55
+  fordSpeedMultiplier: 0.75
+  mountainPassSpeedMultiplier: 0.9
+  polarIceSpeedMultiplier: 0.5
+  riverSpeedMultiplier: 0.6
+  waterSpeedMultiplier: 1
   targetCamera: {fileID: 1228051562}
   chunkWorldSize: 32
   extraChunkMargin: 1

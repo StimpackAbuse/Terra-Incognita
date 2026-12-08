@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using TerraIncognita.Core;
+using Unity.AI.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.Rendering;
@@ -35,7 +36,13 @@ namespace TerraIncognita.World
         Snow,
         Hills,
         Mountain,
-        Lake
+        Lake,
+        Glacier,
+        Plateau,
+        Basin,
+        CanyonPass,
+        CoastalCliff,
+        Shallows
     }
 
     public enum ProceduralHexFeature
@@ -44,7 +51,8 @@ namespace TerraIncognita.World
         Forest,
         Jungle,
         Marsh,
-        Oasis
+        Oasis,
+        Ford
     }
 
     public enum ProceduralHexResource
@@ -58,7 +66,7 @@ namespace TerraIncognita.World
 
     [DefaultExecutionOrder(100)]
     [DisallowMultipleComponent]
-    public sealed class ProceduralHexWorld : MonoBehaviour
+    public sealed partial class ProceduralHexWorld : MonoBehaviour
     {
         private static readonly int WorldWidthProperty = Shader.PropertyToID("_WorldWidth");
         private static readonly int BiomeBlendWidthProperty = Shader.PropertyToID("_BiomeBlendWidth");
@@ -231,6 +239,122 @@ namespace TerraIncognita.World
         [SerializeField] private bool enableTributaries = true;
         [SerializeField, Range(0f, 1f)] private float tributaryDensity = 0.65f;
 
+        [Header("Mountain Ranges")]
+        [SerializeField] private bool enableMountainRanges = true;
+        [SerializeField, Range(0, 24)] private int mountainRangeCount = 8;
+        [SerializeField, Range(3, 28)] private int mountainRangeMinLength = 6;
+        [SerializeField, Range(5, 40)] private int mountainRangeMaxLength = 16;
+        [SerializeField, Range(0.75f, 4f)] private float mountainRangeWidthInTiles = 1.65f;
+        [SerializeField, Range(0.4f, 4f)] private float mountainRangeHeight = 1.95f;
+        [SerializeField, Range(1f, 4f)] private float mountainRangeRidgeSharpness = 2.1f;
+        [SerializeField, Range(0f, 1f)] private float mountainRangeCurvature = 0.58f;
+        [SerializeField, Range(0f, 8f)] private float mountainRangeWarpStrength = 2.8f;
+        [SerializeField, Range(0f, 0.6f)] private float mountainRangeBranchChance = 0.28f;
+        [SerializeField, Range(0, 4)] private int mountainRangeCoastMargin = 1;
+        [SerializeField, Range(0.25f, 0.85f)] private float mountainRangeTileThreshold = 0.45f;
+        [SerializeField, Range(0.15f, 0.6f)] private float mountainFoothillThreshold = 0.22f;
+
+        [Header("Canyons & Mountain Passes")]
+        [SerializeField] private bool enableCanyonPasses = true;
+        [SerializeField, Range(0, 5)] private int maxPassesPerRange = 2;
+        [SerializeField, Range(0f, 1f)] private float canyonPassFrequency = 0.7f;
+        [SerializeField, Range(0.6f, 3f)] private float canyonPassWidthInTiles = 1.15f;
+        [SerializeField, Range(0.15f, 1.2f)] private float canyonPassFloorHeight = 0.48f;
+        [SerializeField, Range(0.2f, 1f)] private float canyonPassCarveStrength = 0.88f;
+        [SerializeField] private bool ensureLandmassConnectivity = true;
+        [SerializeField, Range(2, 40)] private int minRegionTilesForAutoPass = 6;
+
+        [Header("Coastal Cliffs")]
+        [SerializeField] private bool enableCoastalCliffs = true;
+        [SerializeField, Range(0f, 1f)] private float coastalCliffCoverage = 0.36f;
+        [SerializeField, Range(2, 16)] private int coastalCliffNoiseCycles = 7;
+        [SerializeField, Range(0.15f, 1.6f)] private float coastalCliffHeight = 0.62f;
+        [SerializeField, Range(1.2f, 6f)] private float coastalCliffSteepness = 3.2f;
+        [SerializeField] private bool excludeCliffsNearRiverMouths = true;
+        [SerializeField] private bool excludeCliffsNearFords = true;
+
+        [Header("Polar Glaciers (Floating Ocean Icebergs)")]
+        [SerializeField] private bool enablePolarGlaciers = true;
+        [SerializeField, Range(0.68f, 0.96f)] private float polarGlacierLatitudeStart = 0.85f;
+        [SerializeField, Range(0f, 0.14f)] private float polarGlacierEdgeNoiseStrength = 0.055f;
+        [SerializeField, Range(0.1f, 1f)] private float polarGlacierDensity = 0.72f;
+        [SerializeField, Range(0.3f, 2.5f)] private float polarGlacierHeight = 0.95f;
+        [SerializeField, Range(0.35f, 1.5f)] private float polarIcebergScale = 0.85f;
+        [SerializeField, Range(0.02f, 0.14f)] private float polarGlacierTransitionWidth = 0.045f;
+        [SerializeField] private Color polarGlacierColor = new Color(0.82f, 0.93f, 0.99f, 1f);
+        [SerializeField] private bool polarGlaciersWalkable = false;
+
+        [Header("Plateaus & Basins")]
+        [SerializeField] private bool enablePlateausAndBasins = true;
+        [SerializeField, Range(2, 12)] private int landformNoiseCycles = 4;
+        [SerializeField, Range(0.55f, 0.9f)] private float plateauThreshold = 0.68f;
+        [SerializeField, Range(0.15f, 1.4f)] private float plateauHeight = 0.58f;
+        [SerializeField, Range(1f, 6f)] private float plateauEdgeSharpness = 2.6f;
+        [SerializeField, Range(0.1f, 0.45f)] private float basinThreshold = 0.32f;
+        [SerializeField, Range(0.05f, 0.6f)] private float basinDepth = 0.24f;
+        [SerializeField, Range(0.05f, 0.4f)] private float basinMinElevation = 0.12f;
+        [SerializeField, Range(0f, 0.35f)] private float basinHumidityBoost = 0.16f;
+
+        [Header("Wetlands & Marshes")]
+        [SerializeField] private bool enableWetlands = true;
+        [SerializeField, Range(0f, 1f)] private float wetlandDensity = 0.42f;
+        [SerializeField, Range(0f, 1f)] private float wetlandRiverAffinity = 0.72f;
+        [SerializeField, Range(0.3f, 0.85f)] private float wetlandMinHumidity = 0.52f;
+        [SerializeField, Range(0.2f, 1.2f)] private float wetlandMaxElevation = 0.62f;
+        [SerializeField, Range(0f, 0.35f)] private float wetlandFlattenHeight = 0.16f;
+
+        [Header("Fords & Shallows")]
+        [SerializeField] private bool enableFordsAndShallows = true;
+        [SerializeField, Range(0f, 1f)] private float coastalShallowsDensity = 0.32f;
+        [SerializeField, Range(1, 3)] private int maxShallowBridgeWidth = 2;
+        [SerializeField, Range(0.01f, 0.16f)] private float fordShallowHeight = 0.045f;
+        [SerializeField, Range(2, 12)] private int riverFordSpacing = 4;
+        [SerializeField] private bool riversRequireFords = false;
+
+        [Header("NavMesh Movement Integration")]
+        [SerializeField] private bool autoBuildNavMesh = true;
+        [SerializeField] private bool generateTerrainColliders = true;
+        [SerializeField, Range(0f, 3f)] private float navMeshRebuildDelay = 0.35f;
+        [SerializeField] private bool overrideNavMeshBuildSettings = true;
+        [SerializeField, Range(0.05f, 1.5f)] private float navMeshAgentRadius = 0.15f;
+        [SerializeField, Range(0.5f, 4f)] private float navMeshAgentHeight = 1.8f;
+        [SerializeField, Range(10f, 70f)] private float navMeshMaxWalkableSlope = 55f;
+        [SerializeField, Range(0.1f, 1.5f)] private float navMeshMaxStepHeight = 0.85f;
+        [SerializeField, Range(0.04f, 0.25f)] private float navMeshVoxelSize = 0.08f;
+        [SerializeField, Range(-0.1f, 0.3f)] private float walkableSeaLevel = 0f;
+        [SerializeField, Range(1.2f, 4.5f)] private float mountainObstacleMinHeight = 2.25f;
+        [SerializeField, Range(20f, 75f)] private float mountainObstacleSlope = 52f;
+        [SerializeField, Range(0.2f, 0.9f)] private float mountainNavObstacleThreshold = 0.42f;
+        [SerializeField, Range(20f, 75f)] private float coastalCliffNavSlope = 48f;
+        [SerializeField, Range(0.2f, 0.9f)] private float canyonPassNavThreshold = 0.32f;
+        [SerializeField, Range(0.2f, 0.9f)] private float wetlandNavThreshold = 0.35f;
+        [SerializeField] private bool bakeFordNavArea = false;
+        [SerializeField, Range(0.2f, 0.9f)] private float fordNavThreshold = 0.32f;
+        [SerializeField, Range(0.2f, 0.9f)] private float polarGlacierNavThreshold = 0.4f;
+        [SerializeField, Range(0.5f, 2f)] private float riverNavWidthMultiplier = 1.05f;
+        [SerializeField, Range(0.03f, 0.3f)] private float riverNavMinHalfWidth = 0.08f;
+        [SerializeField] private bool applyNavMeshAreaCosts = true;
+        [SerializeField, Range(0, 31)] private int wetlandNavAreaIndex = 3;
+        [SerializeField, Range(1f, 10f)] private float wetlandNavAreaCost = 2.5f;
+        [SerializeField, Range(0, 31)] private int fordNavAreaIndex = 4;
+        [SerializeField, Range(1f, 10f)] private float fordNavAreaCost = 1.6f;
+        [SerializeField, Range(0, 31)] private int mountainPassNavAreaIndex = 5;
+        [SerializeField, Range(1f, 10f)] private float mountainPassNavAreaCost = 1.3f;
+        [SerializeField, Range(0, 31)] private int polarIceNavAreaIndex = 6;
+        [SerializeField, Range(1f, 10f)] private float polarIceNavAreaCost = 3.0f;
+        [SerializeField, Range(0, 31)] private int riverNavAreaIndex = 7;
+        [SerializeField, Range(1f, 10f)] private float riverNavAreaCost = 2.2f;
+        [SerializeField, Range(0, 31)] private int waterNavAreaIndex = 8;
+        [SerializeField, Range(1f, 10f)] private float waterNavAreaCost = 1.0f;
+
+        [Header("Unit Terrain Speed Multipliers")]
+        [SerializeField, Range(0.2f, 1.2f)] private float wetlandSpeedMultiplier = 0.55f;
+        [SerializeField, Range(0.2f, 1.2f)] private float fordSpeedMultiplier = 0.75f;
+        [SerializeField, Range(0.2f, 1.2f)] private float mountainPassSpeedMultiplier = 0.9f;
+        [SerializeField, Range(0.2f, 1.2f)] private float polarIceSpeedMultiplier = 0.5f;
+        [SerializeField, Range(0.2f, 1.2f)] private float riverSpeedMultiplier = 0.6f;
+        [SerializeField, Range(0.2f, 1.5f)] private float waterSpeedMultiplier = 1.0f;
+
         [Header("Chunk Loading")]
         [SerializeField] private Camera targetCamera;
         [SerializeField, Min(4f)] private float chunkWorldSize = 32f;
@@ -304,7 +428,10 @@ namespace TerraIncognita.World
         private void LateUpdate()
         {
             if (generatedRoot != null)
+            {
                 UpdateLoadedChunks();
+                UpdateNavMeshIfNeeded();
+            }
         }
 
         [ContextMenu("Generate World")]
@@ -323,14 +450,18 @@ namespace TerraIncognita.World
             marineResourceCount = 0;
             riverCount = 0;
             forcedOceanTiles = null;
+            ResetTerrainFeatureFields();
 
             var random = new System.Random(seed);
             GenerateLandAndTerrain();
+            GenerateMacroTerrainFeatures(random);
             GenerateFeatures(random);
             GenerateRivers(random);
+            GeneratePostRiverTerrainFeatures(random);
             PlaceResources(random);
             PlaceStartingLocations();
             BuildVisuals();
+            ScheduleNavMeshRebuild(immediate: true);
 
             string hemisphereLandSummary = string.Empty;
             if (IsHemisphereBalancedMap())
@@ -348,7 +479,11 @@ namespace TerraIncognita.World
                 $"[ProceduralHexWorld] Generated {mapWidth}x{mapHeight} {mapType} map " +
                 $"(seed {seed}): {landTileCount} land tiles, {desertTileCount} desert tiles, " +
                 $"{lakeTileCount} lakes, {marineResourceCount} marine resources, " +
-                $"{riverCount} rivers, " +
+                $"{riverCount} rivers, {mountainRangeTileCount} mountain-range tiles, " +
+                $"{canyonPassTileCount} pass tiles ({autoCarvedPassCount} auto-carved), " +
+                $"{coastalCliffTileCount} cliff tiles, {polarGlacierTileCount} glacier tiles, " +
+                $"{plateauTileCount} plateaus, {basinTileCount} basins, " +
+                $"{wetlandTileCount} wetlands, {fordTileCount} fords/shallows, " +
                 $"{startPositions.Length} starting locations.{hemisphereLandSummary}",
                 this);
 
@@ -388,7 +523,9 @@ namespace TerraIncognita.World
                 float totalPct = count * 100f / totalTiles;
                 bool isWater = terrain == ProceduralHexTerrain.DeepOcean ||
                                terrain == ProceduralHexTerrain.Coast ||
-                               terrain == ProceduralHexTerrain.Lake;
+                               terrain == ProceduralHexTerrain.Lake ||
+                               terrain == ProceduralHexTerrain.Glacier ||
+                               terrain == ProceduralHexTerrain.Shallows;
                 if (!isWater && totalLand > 0)
                 {
                     float landPct = count * 100f / totalLand;
@@ -578,6 +715,112 @@ namespace TerraIncognita.World
             riverFlowSpeed = worldConfig.riverFlowSpeed;
             enableTributaries = worldConfig.enableTributaries;
             tributaryDensity = worldConfig.tributaryDensity;
+
+            enableMountainRanges = worldConfig.enableMountainRanges;
+            mountainRangeCount = worldConfig.mountainRangeCount;
+            mountainRangeMinLength = worldConfig.mountainRangeMinLength;
+            mountainRangeMaxLength = worldConfig.mountainRangeMaxLength;
+            mountainRangeWidthInTiles = worldConfig.mountainRangeWidthInTiles;
+            mountainRangeHeight = worldConfig.mountainRangeHeight;
+            mountainRangeRidgeSharpness = worldConfig.mountainRangeRidgeSharpness;
+            mountainRangeCurvature = worldConfig.mountainRangeCurvature;
+            mountainRangeWarpStrength = worldConfig.mountainRangeWarpStrength;
+            mountainRangeBranchChance = worldConfig.mountainRangeBranchChance;
+            mountainRangeCoastMargin = worldConfig.mountainRangeCoastMargin;
+            mountainRangeTileThreshold = worldConfig.mountainRangeTileThreshold;
+            mountainFoothillThreshold = worldConfig.mountainFoothillThreshold;
+
+            enableCanyonPasses = worldConfig.enableCanyonPasses;
+            maxPassesPerRange = worldConfig.maxPassesPerRange;
+            canyonPassFrequency = worldConfig.canyonPassFrequency;
+            canyonPassWidthInTiles = worldConfig.canyonPassWidthInTiles;
+            canyonPassFloorHeight = worldConfig.canyonPassFloorHeight;
+            canyonPassCarveStrength = worldConfig.canyonPassCarveStrength;
+            ensureLandmassConnectivity = worldConfig.ensureLandmassConnectivity;
+            minRegionTilesForAutoPass = worldConfig.minRegionTilesForAutoPass;
+
+            enableCoastalCliffs = worldConfig.enableCoastalCliffs;
+            coastalCliffCoverage = worldConfig.coastalCliffCoverage;
+            coastalCliffNoiseCycles = worldConfig.coastalCliffNoiseCycles;
+            coastalCliffHeight = worldConfig.coastalCliffHeight;
+            coastalCliffSteepness = worldConfig.coastalCliffSteepness;
+            excludeCliffsNearRiverMouths = worldConfig.excludeCliffsNearRiverMouths;
+            excludeCliffsNearFords = worldConfig.excludeCliffsNearFords;
+
+            enablePolarGlaciers = worldConfig.enablePolarGlaciers;
+            polarGlacierLatitudeStart = worldConfig.polarGlacierLatitudeStart;
+            polarGlacierEdgeNoiseStrength = worldConfig.polarGlacierEdgeNoiseStrength;
+            polarGlacierDensity = worldConfig.polarGlacierDensity;
+            polarGlacierHeight = worldConfig.polarGlacierHeight;
+            polarIcebergScale = worldConfig.polarIcebergScale;
+            polarGlacierTransitionWidth = worldConfig.polarGlacierTransitionWidth;
+            polarGlaciersWalkable = worldConfig.polarGlaciersWalkable;
+
+            enablePlateausAndBasins = worldConfig.enablePlateausAndBasins;
+            landformNoiseCycles = worldConfig.landformNoiseCycles;
+            plateauThreshold = worldConfig.plateauThreshold;
+            plateauHeight = worldConfig.plateauHeight;
+            plateauEdgeSharpness = worldConfig.plateauEdgeSharpness;
+            basinThreshold = worldConfig.basinThreshold;
+            basinDepth = worldConfig.basinDepth;
+            basinMinElevation = worldConfig.basinMinElevation;
+            basinHumidityBoost = worldConfig.basinHumidityBoost;
+
+            enableWetlands = worldConfig.enableWetlands;
+            wetlandDensity = worldConfig.wetlandDensity;
+            wetlandRiverAffinity = worldConfig.wetlandRiverAffinity;
+            wetlandMinHumidity = worldConfig.wetlandMinHumidity;
+            wetlandMaxElevation = worldConfig.wetlandMaxElevation;
+            wetlandFlattenHeight = worldConfig.wetlandFlattenHeight;
+
+            enableFordsAndShallows = worldConfig.enableFordsAndShallows;
+            coastalShallowsDensity = worldConfig.coastalShallowsDensity;
+            maxShallowBridgeWidth = worldConfig.maxShallowBridgeWidth;
+            fordShallowHeight = worldConfig.fordShallowHeight;
+            riverFordSpacing = worldConfig.riverFordSpacing;
+            riversRequireFords = worldConfig.riversRequireFords;
+
+            autoBuildNavMesh = worldConfig.autoBuildNavMesh;
+            generateTerrainColliders = worldConfig.generateTerrainColliders;
+            navMeshRebuildDelay = worldConfig.navMeshRebuildDelay;
+            overrideNavMeshBuildSettings = worldConfig.overrideNavMeshBuildSettings;
+            navMeshAgentRadius = worldConfig.navMeshAgentRadius;
+            navMeshAgentHeight = worldConfig.navMeshAgentHeight;
+            navMeshMaxWalkableSlope = worldConfig.navMeshMaxWalkableSlope;
+            navMeshMaxStepHeight = worldConfig.navMeshMaxStepHeight;
+            navMeshVoxelSize = worldConfig.navMeshVoxelSize;
+            walkableSeaLevel = worldConfig.walkableSeaLevel;
+            mountainObstacleMinHeight = worldConfig.mountainObstacleMinHeight;
+            mountainObstacleSlope = worldConfig.mountainObstacleSlope;
+            mountainNavObstacleThreshold = worldConfig.mountainNavObstacleThreshold;
+            coastalCliffNavSlope = worldConfig.coastalCliffNavSlope;
+            canyonPassNavThreshold = worldConfig.canyonPassNavThreshold;
+            wetlandNavThreshold = worldConfig.wetlandNavThreshold;
+            bakeFordNavArea = worldConfig.bakeFordNavArea;
+            fordNavThreshold = worldConfig.fordNavThreshold;
+            polarGlacierNavThreshold = worldConfig.polarGlacierNavThreshold;
+            riverNavWidthMultiplier = worldConfig.riverNavWidthMultiplier;
+            riverNavMinHalfWidth = worldConfig.riverNavMinHalfWidth;
+            applyNavMeshAreaCosts = worldConfig.applyNavMeshAreaCosts;
+            wetlandNavAreaIndex = worldConfig.wetlandNavAreaIndex;
+            wetlandNavAreaCost = worldConfig.wetlandNavAreaCost;
+            fordNavAreaIndex = worldConfig.fordNavAreaIndex;
+            fordNavAreaCost = worldConfig.fordNavAreaCost;
+            mountainPassNavAreaIndex = worldConfig.mountainPassNavAreaIndex;
+            mountainPassNavAreaCost = worldConfig.mountainPassNavAreaCost;
+            polarIceNavAreaIndex = worldConfig.polarIceNavAreaIndex;
+            polarIceNavAreaCost = worldConfig.polarIceNavAreaCost;
+            riverNavAreaIndex = worldConfig.riverNavAreaIndex;
+            riverNavAreaCost = worldConfig.riverNavAreaCost;
+            waterNavAreaIndex = worldConfig.waterNavAreaIndex;
+            waterNavAreaCost = worldConfig.waterNavAreaCost;
+
+            wetlandSpeedMultiplier = worldConfig.wetlandSpeedMultiplier;
+            fordSpeedMultiplier = worldConfig.fordSpeedMultiplier;
+            mountainPassSpeedMultiplier = worldConfig.mountainPassSpeedMultiplier;
+            polarIceSpeedMultiplier = worldConfig.polarIceSpeedMultiplier;
+            riverSpeedMultiplier = worldConfig.riverSpeedMultiplier;
+            waterSpeedMultiplier = worldConfig.waterSpeedMultiplier;
         }
 
         private void CreateNoiseFields(int noiseAttempt = 0)
@@ -627,6 +870,7 @@ namespace TerraIncognita.World
                 biomeWarpCycles,
                 3,
                 0.5f);
+            CreateFeatureNoiseFields(noiseSeed);
         }
 
         private PeriodicTerrainNoise CreateNoise(
@@ -2033,10 +2277,77 @@ namespace TerraIncognita.World
                 0f,
                 1f,
                 Mathf.InverseLerp(threshold - 0.12f, threshold + 0.12f, score));
+            TerrainFeatureWeights features = SampleTerrainFeatureWeights(worldX, worldZ);
+
+            // Coastal cliffs sharpen shoreline transitions and add a rocky headland shelf
+            if (features.CoastalCliff > 0.001f)
+            {
+                float steepBand = 0.12f / Mathf.Max(1f, coastalCliffSteepness);
+                float steepLandBlend = Mathf.SmoothStep(
+                    0f,
+                    1f,
+                    Mathf.InverseLerp(threshold - steepBand, threshold + steepBand, score));
+                landBlend = Mathf.Lerp(landBlend, steepLandBlend, features.CoastalCliff);
+            }
+
             float inland = Mathf.Clamp01((score - threshold) / 0.42f);
             float elevation = 0.25f + inland * 1.35f +
                               Mathf.Pow(Mathf.Max(0f, ridge - 0.68f), 2f) * 9f;
+
+            // Plateaus & basins
+            if (features.Plateau > 0.001f)
+            {
+                float shapedPlateau = Mathf.SmoothStep(0f, 1f, features.Plateau);
+                elevation += plateauHeight * shapedPlateau;
+            }
+            if (features.Basin > 0.001f)
+            {
+                elevation = Mathf.Max(basinMinElevation, elevation - basinDepth * features.Basin);
+            }
+
+            // Coastal cliff headland elevation
+            if (features.CoastalCliff > 0.001f)
+            {
+                elevation += coastalCliffHeight * features.CoastalCliff;
+            }
+
+            // Tectonic mountain ranges
+            if (features.MountainRange > 0.001f)
+            {
+                float rangeProfile = Mathf.Pow(Mathf.Clamp01(features.MountainRange), mountainRangeRidgeSharpness);
+                elevation += mountainRangeHeight * rangeProfile;
+                ridge = Mathf.Clamp01(Mathf.Max(ridge, 0.58f + features.MountainRange * 0.42f));
+            }
+
+            // Canyons & mountain passes carve navigable corridors through elevated ranges
+            if (features.CanyonPass > 0.001f)
+            {
+                float passBlend = Mathf.SmoothStep(0f, 1f, features.CanyonPass) * canyonPassCarveStrength;
+                elevation = Mathf.Lerp(elevation, Mathf.Min(elevation, canyonPassFloorHeight), passBlend);
+                ridge = Mathf.Lerp(ridge, Mathf.Min(ridge, 0.42f), passBlend);
+            }
+
+            // Wetlands gently flatten low-lying marsh areas
+            if (features.Wetland > 0.001f)
+            {
+                float marshBlend = Mathf.SmoothStep(0f, 1f, features.Wetland) * 0.65f;
+                elevation = Mathf.Lerp(elevation, Mathf.Min(elevation, wetlandFlattenHeight), marshBlend);
+            }
+
             float height = Mathf.Lerp(-0.18f, elevation, landBlend);
+
+            // Coastal shallows gently raise the submerged seabed (staying below sea level y = 0)
+            // so they never protrude into round land peninsulas or block river mouths.
+            if (features.Ford > 0.001f && height < 0f)
+            {
+                float fordBlend = Mathf.SmoothStep(0f, 1f, features.Ford);
+                float submergedShallowHeight = -Mathf.Clamp(fordShallowHeight, 0.01f, 0.14f);
+                if (height < submergedShallowHeight)
+                {
+                    height = Mathf.Lerp(height, submergedShallowHeight, fordBlend);
+                }
+            }
+
             bool isLand = height > 0f;
             float temperature = Mathf.Clamp01(
                 1f - climateLatitude * 0.9f - Mathf.Max(0f, height) * 0.035f +
@@ -2045,6 +2356,8 @@ namespace TerraIncognita.World
             float subtropicalDry = Mathf.Exp(-Mathf.Pow((climateLatitude - 0.30f) / 0.14f, 2f)) * 0.18f;
             float humidity = Mathf.Clamp01(
                 0.04f + moisture * 0.78f + equatorRain - subtropicalDry +
+                features.Basin * basinHumidityBoost +
+                features.Wetland * 0.22f +
                 (mapType == ProceduralHexMapType.SmallContinents
                     ? smallContinentsHumidityBoost
                     : 0f));
@@ -2060,10 +2373,14 @@ namespace TerraIncognita.World
             Color biomeColor = Color.Lerp(oceanColor, landColor, landBlend);
             float coastBlend = 1f - Mathf.Clamp01(Mathf.Abs(landBlend - 0.5f) * 2f);
             biomeColor = Color.Lerp(biomeColor, coastColor, coastBlend * 0.85f);
-            float beachBlend = 1f - Mathf.SmoothStep(
+            float beachBlend = (1f - Mathf.SmoothStep(
                 threshold + 0.01f,
                 threshold + 0.17f,
-                score);
+                score)) * (1f - features.CoastalCliff * 0.9f);
+            if (features.Ford > 0.001f)
+            {
+                beachBlend = Mathf.Max(beachBlend, features.Ford * 0.75f);
+            }
 
             return new TerrainSample(
                 height,
@@ -2232,8 +2549,12 @@ namespace TerraIncognita.World
                 {
                     HexTile tile = tiles[column, row];
                     if (!tile.IsLand ||
+                        tile.IsGlacier ||
                         tile.Terrain == ProceduralHexTerrain.Mountain ||
-                        tile.Terrain == ProceduralHexTerrain.Snow)
+                        tile.Terrain == ProceduralHexTerrain.Snow ||
+                        tile.Terrain == ProceduralHexTerrain.Glacier ||
+                        tile.Terrain == ProceduralHexTerrain.CoastalCliff ||
+                        tile.Terrain == ProceduralHexTerrain.CanyonPass)
                     {
                         continue;
                     }
@@ -2844,7 +3165,9 @@ namespace TerraIncognita.World
                 if (!tile.IsFullyLand)
                     continue;
 
-                if (tile.Terrain == ProceduralHexTerrain.Mountain)
+                if (tile.Terrain == ProceduralHexTerrain.Mountain ||
+                    tile.Terrain == ProceduralHexTerrain.Glacier ||
+                    tile.IsGlacier)
                     continue;
 
                 double roll = random.NextDouble();
@@ -2865,8 +3188,12 @@ namespace TerraIncognita.World
                 for (int column = 0; column < mapWidth; column++)
                 {
                     HexTile tile = tiles[column, row];
-                    if (!tile.IsLand || tile.Terrain == ProceduralHexTerrain.Mountain ||
-                        tile.Terrain == ProceduralHexTerrain.Snow)
+                    if (!tile.IsLand || tile.IsGlacier ||
+                        tile.Terrain == ProceduralHexTerrain.Mountain ||
+                        tile.Terrain == ProceduralHexTerrain.Snow ||
+                        tile.Terrain == ProceduralHexTerrain.Glacier ||
+                        tile.Terrain == ProceduralHexTerrain.CoastalCliff ||
+                        tile.Terrain == ProceduralHexTerrain.Shallows)
                     {
                         continue;
                     }
@@ -2981,6 +3308,7 @@ namespace TerraIncognita.World
             Mesh terrainMesh = BuildSmoothTerrainMesh(curvedRiverSegments);
             generatedMeshes.Add(terrainMesh);
             layers.Add(new MeshLayer("Smooth Terrain", terrainMesh, terrainMaterial, true, false));
+            AddNavMeshAreaLayers(layers, terrainMesh, curvedRiverSegments);
 
             Mesh oceanMesh = BuildOceanMesh();
             generatedMeshes.Add(oceanMesh);
@@ -3044,6 +3372,10 @@ namespace TerraIncognita.World
                 AddMeshLayer(layers, $"Resources - {entry.Key}", entry.Value, GetResourceColor(entry.Key));
 
             AddMeshLayer(layers, "Rivers", riverBuilder, riverDeepColor, CreateRiverMaterial());
+            if (enablePolarGlaciers && polarGlacierTileCount > 0)
+            {
+                AddMeshLayer(layers, "Polar Glaciers", BuildPolarGlacierIcebergMesh(), polarGlacierColor);
+            }
             AddMeshLayer(layers, "Starting Locations", startBuilder, new Color(1f, 0.72f, 0.16f));
 
             if (targetCamera == null)
@@ -3253,6 +3585,12 @@ namespace TerraIncognita.World
                 generatedMeshes.Add(mesh);
                 var layerObject = new GameObject(data.Layer.Name);
                 layerObject.transform.SetParent(chunkObject.transform, false);
+                if (data.Layer.IsNavMeshColliderOnly)
+                {
+                    AttachNavMeshColliderLayer(layerObject, mesh, data.Layer.NavMeshAreaIndex);
+                    continue;
+                }
+
                 layerObject.AddComponent<MeshFilter>().sharedMesh = mesh;
                 MeshRenderer renderer = layerObject.AddComponent<MeshRenderer>();
                 renderer.sharedMaterial = data.Layer.Material;
@@ -3272,6 +3610,7 @@ namespace TerraIncognita.World
                 }
             }
             loadedChunks.Add(key, chunkObject);
+            NotifyChunksChangedForNavMesh();
         }
 
         private void UnloadChunk(Vector3Int key)
@@ -3288,8 +3627,19 @@ namespace TerraIncognita.World
                     DestroyOwnedObject(mesh);
                 }
             }
+            MeshCollider[] colliders = chunkObject.GetComponentsInChildren<MeshCollider>();
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                Mesh mesh = colliders[i].sharedMesh;
+                if (mesh != null)
+                {
+                    generatedMeshes.Remove(mesh);
+                    DestroyOwnedObject(mesh);
+                }
+            }
             DestroyOwnedObject(chunkObject);
             loadedChunks.Remove(key);
+            NotifyChunksChangedForNavMesh();
         }
 
         private Mesh BuildSmoothTerrainMesh(List<CurvedRiverSegment> curvedRiverSegments)
@@ -3320,9 +3670,11 @@ namespace TerraIncognita.World
                     float worldX = startX + column * stepX;
                     int index = row * columns + column;
                     TerrainSample sample = SampleTerrain(worldX, worldZ);
+                    TerrainFeatureWeights featureWeights = SampleTerrainFeatureWeights(worldX, worldZ);
                     float riverbankBlend = SampleRiverbankBlend(worldX, worldZ, curvedRiverSegments, out float riverbedCarve);
+                    float effectiveCarve = riverbedCarve * (1f - featureWeights.Ford * 0.65f);
                     float carvedHeight = sample.Height > 0.04f
-                        ? Mathf.Max(0.01f, sample.Height - riverbedCarve * riverbedCarveDepth)
+                        ? Mathf.Max(0.01f, sample.Height - effectiveCarve * riverbedCarveDepth)
                         : sample.Height;
                     heights[index] = carvedHeight;
                     vertices[index] = new Vector3(worldX, carvedHeight, worldZ);
@@ -3342,9 +3694,14 @@ namespace TerraIncognita.World
                         sample.Ridge,
                         neighborInfluence.Ridge,
                         hexNeighborInfluence);
+                    if (featureWeights.CoastalCliff > 0.01f)
+                    {
+                        blendedRidge = Mathf.Max(blendedRidge, 0.55f + featureWeights.CoastalCliff * 0.35f);
+                    }
                     float blendedShore = Mathf.Max(
                         sample.BeachBlend,
-                        neighborInfluence.ShoreBlend * hexNeighborInfluence);
+                        neighborInfluence.ShoreBlend * hexNeighborInfluence) *
+                        (1f - featureWeights.CoastalCliff * 0.9f);
                     Color blendedBiomeColor = Color.Lerp(
                         sample.BiomeColor,
                         neighborInfluence.BiomeColor,
@@ -3365,9 +3722,11 @@ namespace TerraIncognita.World
                         blendedBiomeColor.b,
                         1f));
                     float wetlandProbability = Mathf.Clamp01(Mathf.Max(
-                        Mathf.InverseLerp(0.45f, 0.78f, blendedHumidity) *
-                        Mathf.Max(blendedShore, riverbankBlend),
-                        neighborInfluence.WetlandWeight * hexNeighborInfluence));
+                        featureWeights.Wetland,
+                        Mathf.Max(
+                            Mathf.InverseLerp(0.45f, 0.78f, blendedHumidity) *
+                            Mathf.Max(blendedShore, riverbankBlend),
+                            neighborInfluence.WetlandWeight * hexNeighborInfluence)));
                     surfaceData.Add(new Vector4(
                         blendedRidge,
                         Mathf.Max(blendedHumidity, neighborInfluence.ForestWeight * hexNeighborInfluence),
@@ -3739,6 +4098,13 @@ namespace TerraIncognita.World
                         tileRadius * 0.12f,
                         0.42f,
                         5);
+                    break;
+                case ProceduralHexFeature.Ford:
+                    builder.AddHexPrism(
+                        center,
+                        tileRadius * 0.16f,
+                        top + 0.01f,
+                        top + 0.04f);
                     break;
             }
         }
@@ -4826,6 +5192,7 @@ namespace TerraIncognita.World
             chunksToCreate.Clear();
             chunksToRemove.Clear();
             generatedRoot = null;
+            ClearNavMeshState();
         }
 
         private static void DestroyOwnedObject(UnityEngine.Object target)
@@ -4999,6 +5366,12 @@ namespace TerraIncognita.World
                 case ProceduralHexTerrain.Hills: return new Color(0.39f, 0.48f, 0.29f);
                 case ProceduralHexTerrain.Mountain: return new Color(0.38f, 0.39f, 0.4f);
                 case ProceduralHexTerrain.Lake: return new Color(0.1f, 0.46f, 0.62f);
+                case ProceduralHexTerrain.Glacier: return new Color(0.76f, 0.9f, 0.98f);
+                case ProceduralHexTerrain.Plateau: return new Color(0.62f, 0.56f, 0.38f);
+                case ProceduralHexTerrain.Basin: return new Color(0.36f, 0.58f, 0.32f);
+                case ProceduralHexTerrain.CanyonPass: return new Color(0.54f, 0.49f, 0.41f);
+                case ProceduralHexTerrain.CoastalCliff: return new Color(0.42f, 0.41f, 0.39f);
+                case ProceduralHexTerrain.Shallows: return new Color(0.24f, 0.62f, 0.72f);
                 default: return Color.magenta;
             }
         }
@@ -5011,6 +5384,7 @@ namespace TerraIncognita.World
                 case ProceduralHexFeature.Jungle: return new Color(0.08f, 0.29f, 0.13f);
                 case ProceduralHexFeature.Marsh: return new Color(0.37f, 0.49f, 0.25f);
                 case ProceduralHexFeature.Oasis: return new Color(0.16f, 0.66f, 0.49f);
+                case ProceduralHexFeature.Ford: return new Color(0.76f, 0.71f, 0.52f);
                 default: return Color.white;
             }
         }
@@ -5206,6 +5580,9 @@ namespace TerraIncognita.World
             {
                 case ProceduralHexTerrain.Mountain: return 0.92f;
                 case ProceduralHexTerrain.Hills: return 0.75f;
+                case ProceduralHexTerrain.CoastalCliff: return 0.78f;
+                case ProceduralHexTerrain.Plateau: return 0.45f;
+                case ProceduralHexTerrain.CanyonPass: return 0.35f;
                 default: return 0.25f;
             }
         }
@@ -5306,19 +5683,25 @@ namespace TerraIncognita.World
             public readonly Material Material;
             public readonly bool UsesPeriodicTerrainShader;
             public readonly bool IsOcean;
+            public readonly bool IsNavMeshColliderOnly;
+            public readonly int NavMeshAreaIndex;
 
             public MeshLayer(
                 string name,
                 Mesh mesh,
                 Material material,
                 bool usesPeriodicTerrainShader,
-                bool isOcean)
+                bool isOcean,
+                bool isNavMeshColliderOnly = false,
+                int navMeshAreaIndex = 0)
             {
                 Name = name;
                 Mesh = mesh;
                 Material = material;
                 UsesPeriodicTerrainShader = usesPeriodicTerrainShader;
                 IsOcean = isOcean;
+                IsNavMeshColliderOnly = isNavMeshColliderOnly;
+                NavMeshAreaIndex = navMeshAreaIndex;
             }
         }
 
@@ -5506,6 +5889,8 @@ namespace TerraIncognita.World
             public float RiverFlow;
             public bool HasFreshWater;
             public bool IsStartingLocation;
+            public bool IsGlacier;
+            public bool IsFord;
             public Vector2Int RiverPrevious;
             public Vector2Int RiverNext;
             public ProceduralHexTerrain Terrain;
@@ -5614,6 +5999,66 @@ namespace TerraIncognita.World
                     triangles.Add(first + faces[i, 1]);
                     triangles.Add(first + faces[i, 2]);
                 }
+            }
+
+            public void AddFacetedIceberg(
+                Vector3 center,
+                float baseRadius,
+                float shelfRadius,
+                float baseY,
+                float shelfHeight,
+                float peakHeight,
+                float yawRadians,
+                int sides,
+                System.Random rng)
+            {
+                int safeSides = Mathf.Max(5, sides);
+                var bottomRing = new Vector3[safeSides];
+                var shelfRing = new Vector3[safeSides];
+
+                for (int i = 0; i < safeSides; i++)
+                {
+                    float angle = yawRadians + (i / (float)safeSides) * Mathf.PI * 2f +
+                                  ((float)rng.NextDouble() - 0.5f) * 0.25f;
+                    float cos = Mathf.Cos(angle);
+                    float sin = Mathf.Sin(angle);
+                    float bRad = baseRadius * Mathf.Lerp(0.76f, 1.18f, (float)rng.NextDouble());
+                    float sRad = shelfRadius * Mathf.Lerp(0.72f, 1.15f, (float)rng.NextDouble());
+                    float sY = shelfHeight * Mathf.Lerp(0.72f, 1.22f, (float)rng.NextDouble());
+
+                    bottomRing[i] = new Vector3(center.x + cos * bRad, baseY, center.z + sin * bRad);
+                    shelfRing[i] = new Vector3(center.x + cos * sRad, sY, center.z + sin * sRad);
+                }
+
+                float peakOffsetRadius = shelfRadius * 0.28f * (float)rng.NextDouble();
+                float peakOffsetAngle = (float)(rng.NextDouble() * Math.PI * 2.0);
+                Vector3 peak = new Vector3(
+                    center.x + Mathf.Cos(peakOffsetAngle) * peakOffsetRadius,
+                    peakHeight,
+                    center.z + Mathf.Sin(peakOffsetAngle) * peakOffsetRadius);
+
+                for (int i = 0; i < safeSides; i++)
+                {
+                    int next = (i + 1) % safeSides;
+
+                    // Side cliff facet (quad split into 2 flat-shaded triangles)
+                    AddFlatTriangle(bottomRing[i], shelfRing[i], shelfRing[next]);
+                    AddFlatTriangle(bottomRing[i], shelfRing[next], bottomRing[next]);
+
+                    // Upper crystalline ice ridge facet
+                    AddFlatTriangle(shelfRing[i], peak, shelfRing[next]);
+                }
+            }
+
+            private void AddFlatTriangle(Vector3 a, Vector3 b, Vector3 c)
+            {
+                int start = vertices.Count;
+                vertices.Add(a);
+                vertices.Add(b);
+                vertices.Add(c);
+                triangles.Add(start);
+                triangles.Add(start + 1);
+                triangles.Add(start + 2);
             }
 
             public void AddRibbon(Vector3 start, Vector3 end, float halfWidth)
