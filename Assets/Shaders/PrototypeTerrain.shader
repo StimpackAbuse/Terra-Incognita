@@ -382,15 +382,20 @@ Shader "TerraIncognita/PrototypeTerrain"
                         _SnowTempStart * 0.75h,
                         _SnowTempEnd,
                         temperature);
-                    half snowWeight = saturate(max(
-                        1.0h - smoothstep(
-                            _SnowTempStart - blendHalfWidth * 0.4h,
-                            _SnowTempEnd + blendHalfWidth * 0.5h,
-                            temperature),
-                        smoothstep(
-                            _SnowHeight + boundaryNoise * 0.35h,
-                            _SnowHeight + max(_SnowHeightFade, 0.05h) + boundaryNoise * 0.35h,
-                            input.positionWS.y))) *
+                    half tempSnow = 1.0h - smoothstep(
+                        _SnowTempStart - blendHalfWidth * 0.4h,
+                        _SnowTempEnd + blendHalfWidth * 0.5h,
+                        temperature);
+                    half heightSnow = smoothstep(
+                        _SnowHeight + boundaryNoise * 0.35h,
+                        _SnowHeight + max(_SnowHeightFade, 0.05h) + boundaryNoise * 0.35h,
+                        input.positionWS.y);
+                    // Only apply elevation snow on actual mountain/hill peaks or cool highlands,
+                    // not on flat warm inland plains.
+                    half peakOrCoolMask = saturate(max(
+                        smoothstep(_HillRidgeStart - 0.06h, _MountainRidgeStart + 0.04h, ridge),
+                        smoothstep(0.55h, 0.22h, temperature)));
+                    half snowWeight = saturate(max(tempSnow, heightSnow * peakOrCoolMask)) *
                         (1.0h - coastalSnowMask * _CoastalSnowSuppression * polarCoastFactor);
                     half slopeRock = smoothstep(
                         _SlopeStart,

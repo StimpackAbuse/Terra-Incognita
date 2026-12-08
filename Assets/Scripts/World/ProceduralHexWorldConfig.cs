@@ -13,7 +13,15 @@ namespace TerraIncognita.World
         [Range(0.5f, 0.9f)] public float broadNoiseWeight = 0.72f;
         [Range(0.1f, 0.5f)] public float minimumHemisphereLandShare = 0.3f;
         [Range(0.1f, 1.5f)] public float maximumHemisphereLandScoreBias = 0.8f;
+
+        [Header("Isthmus Separation (Continents, Four Continents, Archipelago)")]
+        public bool enableIsthmusSeparation = true;
         [Range(1, 6)] public int narrowConnectionMaxDistanceToWater = 3;
+        [Range(1, 4)] public int archipelagoNarrowConnectionMaxDistanceToWater = 2;
+        [Range(2, 30)] public int isthmusMinimumCoreTiles = 6;
+        [Range(0, 3)] public int isthmusChannelExpansionPasses = 1;
+        [Range(0f, 0.6f)] public float isthmusCoastNoiseStrength = 0.22f;
+        public bool removePinchPointBridges = true;
 
         [Header("Continents")]
         [Range(2, 8)] public int continentsNoiseCycles = 3;
@@ -33,13 +41,27 @@ namespace TerraIncognita.World
         [Range(0f, 0.3f)] public float fourContinentsHumidityBoost = 0.06f;
         [Range(2, 8)] public int fourContinentsClimateNoiseCycles = 4;
 
-        [Header("Archipelago & Pangaea")]
+        [Header("Archipelago")]
         [Range(0.03f, 0.2f)] public float archipelagoMaxIslandShare = 0.12f;
         [Range(0.45f, 0.65f)] public float archipelagoLandThreshold = 0.53f;
         [Range(4, 12)] public int archipelagoNoiseCycles = 8;
         [Range(1, 64)] public int archipelagoGenerationAttempts = 16;
-        [Range(0.42f, 0.58f)] public float pangaeaLandThreshold = 0.5f;
-        [Range(0f, 0.8f)] public float pangaeaCoastIrregularity = 0.55f;
+
+        [Header("Pangaea (Organic Supercontinent)")]
+        [Range(2, 6)] public int pangaeaNoiseCycles = 3;
+        [Range(0.42f, 0.60f)] public float pangaeaLandThreshold = 0.5f;
+        [Range(0.6f, 1.5f)] public float pangaeaContinentScale = 1f;
+        [Range(0f, 0.8f)] public float pangaeaCoastIrregularity = 0.32f;
+        [Range(0.2f, 0.8f)] public float pangaeaNoiseInfluence = 0.54f;
+        [Range(2, 5)] public int pangaeaLobeCount = 3;
+        [Range(0f, 0.8f)] public float pangaeaGulfStrength = 0.38f;
+        [Range(0f, 0.25f)] public float pangaeaPolarMargin = 0f;
+        [Range(0.2f, 0.5f)] public float pangaeaMinLandCoverage = 0.34f;
+        [Range(0.35f, 0.75f)] public float pangaeaMaxLandCoverage = 0.56f;
+        [Range(0.55f, 0.95f)] public float pangaeaMinDominantShare = 0.74f;
+        [Range(0.75f, 1f)] public float pangaeaMaxDominantShare = 1f;
+        [Range(1f, 3f)] public float pangaeaMinShapeIrregularity = 1.65f;
+        [Range(1, 64)] public int pangaeaGenerationAttempts = 24;
 
         [Header("Rivers & Meandering")]
         [Range(0.01f, 0.12f)] public float riverHeadwaterHalfWidth = 0.032f;

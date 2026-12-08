@@ -97,7 +97,15 @@ namespace TerraIncognita.World
         [SerializeField, Range(0.5f, 0.9f)] private float broadNoiseWeight = 0.72f;
         [SerializeField, Range(0.1f, 0.5f)] private float minimumHemisphereLandShare = 0.3f;
         [SerializeField, Range(0.1f, 1.5f)] private float maximumHemisphereLandScoreBias = 0.8f;
+
+        [Header("Isthmus Separation (Continents, Four Continents, Archipelago)")]
+        [SerializeField] private bool enableIsthmusSeparation = true;
         [SerializeField, Range(1, 6)] private int narrowConnectionMaxDistanceToWater = 3;
+        [SerializeField, Range(1, 4)] private int archipelagoNarrowConnectionMaxDistanceToWater = 2;
+        [SerializeField, Range(2, 30)] private int isthmusMinimumCoreTiles = 6;
+        [SerializeField, Range(0, 3)] private int isthmusChannelExpansionPasses = 1;
+        [SerializeField, Range(0f, 0.6f)] private float isthmusCoastNoiseStrength = 0.22f;
+        [SerializeField] private bool removePinchPointBridges = true;
 
         [Header("Continents")]
         [SerializeField, Range(2, 8)] private int continentsNoiseCycles = 3;
@@ -117,13 +125,27 @@ namespace TerraIncognita.World
         [SerializeField, Range(0f, 0.3f)] private float fourContinentsHumidityBoost = 0.06f;
         [SerializeField, Range(2, 8)] private int fourContinentsClimateNoiseCycles = 4;
 
-        [Header("Archipelago & Pangaea")]
+        [Header("Archipelago")]
         [SerializeField, Range(0.03f, 0.2f)] private float archipelagoMaxIslandShare = 0.12f;
         [SerializeField, Range(0.45f, 0.65f)] private float archipelagoLandThreshold = 0.53f;
         [SerializeField, Range(4, 12)] private int archipelagoNoiseCycles = 8;
         [SerializeField, Range(1, 64)] private int archipelagoGenerationAttempts = 16;
-        [SerializeField, Range(0.42f, 0.58f)] private float pangaeaLandThreshold = 0.5f;
-        [SerializeField, Range(0f, 0.8f)] private float pangaeaCoastIrregularity = 0.55f;
+
+        [Header("Pangaea (Organic Supercontinent)")]
+        [SerializeField, Range(2, 6)] private int pangaeaNoiseCycles = 3;
+        [SerializeField, Range(0.42f, 0.60f)] private float pangaeaLandThreshold = 0.5f;
+        [SerializeField, Range(0.6f, 1.5f)] private float pangaeaContinentScale = 1f;
+        [SerializeField, Range(0f, 0.8f)] private float pangaeaCoastIrregularity = 0.32f;
+        [SerializeField, Range(0.2f, 0.8f)] private float pangaeaNoiseInfluence = 0.54f;
+        [SerializeField, Range(2, 5)] private int pangaeaLobeCount = 3;
+        [SerializeField, Range(0f, 0.8f)] private float pangaeaGulfStrength = 0.38f;
+        [SerializeField, Range(0f, 0.25f)] private float pangaeaPolarMargin = 0f;
+        [SerializeField, Range(0.2f, 0.5f)] private float pangaeaMinLandCoverage = 0.34f;
+        [SerializeField, Range(0.35f, 0.75f)] private float pangaeaMaxLandCoverage = 0.56f;
+        [SerializeField, Range(0.55f, 0.95f)] private float pangaeaMinDominantShare = 0.74f;
+        [SerializeField, Range(0.75f, 1f)] private float pangaeaMaxDominantShare = 1f;
+        [SerializeField, Range(1f, 3f)] private float pangaeaMinShapeIrregularity = 1.65f;
+        [SerializeField, Range(1, 64)] private int pangaeaGenerationAttempts = 24;
 
         [Header("Display")]
         [SerializeField, Min(0.25f)] private float tileRadius = 1f;
@@ -248,6 +270,9 @@ namespace TerraIncognita.World
         private int riverCount;
         private float northernLandScoreBias;
         private float southernLandScoreBias;
+        private PangaeaLobe[] pangaeaPositiveLobes = Array.Empty<PangaeaLobe>();
+        private PangaeaLobe[] pangaeaGulfLobes = Array.Empty<PangaeaLobe>();
+        private float pangaeaOceanMeridian = 0.5f;
         private Vector3[] startPositions = Array.Empty<Vector3>();
         private int chunkCountX;
         private int chunkCountZ;
@@ -492,7 +517,14 @@ namespace TerraIncognita.World
             broadNoiseWeight = worldConfig.broadNoiseWeight;
             minimumHemisphereLandShare = worldConfig.minimumHemisphereLandShare;
             maximumHemisphereLandScoreBias = worldConfig.maximumHemisphereLandScoreBias;
+
+            enableIsthmusSeparation = worldConfig.enableIsthmusSeparation;
             narrowConnectionMaxDistanceToWater = worldConfig.narrowConnectionMaxDistanceToWater;
+            archipelagoNarrowConnectionMaxDistanceToWater = worldConfig.archipelagoNarrowConnectionMaxDistanceToWater;
+            isthmusMinimumCoreTiles = worldConfig.isthmusMinimumCoreTiles;
+            isthmusChannelExpansionPasses = worldConfig.isthmusChannelExpansionPasses;
+            isthmusCoastNoiseStrength = worldConfig.isthmusCoastNoiseStrength;
+            removePinchPointBridges = worldConfig.removePinchPointBridges;
 
             continentsNoiseCycles = worldConfig.continentsNoiseCycles;
             continentsLandThreshold = worldConfig.continentsLandThreshold;
@@ -514,8 +546,21 @@ namespace TerraIncognita.World
             archipelagoLandThreshold = worldConfig.archipelagoLandThreshold;
             archipelagoNoiseCycles = worldConfig.archipelagoNoiseCycles;
             archipelagoGenerationAttempts = worldConfig.archipelagoGenerationAttempts;
+
+            pangaeaNoiseCycles = worldConfig.pangaeaNoiseCycles;
             pangaeaLandThreshold = worldConfig.pangaeaLandThreshold;
+            pangaeaContinentScale = worldConfig.pangaeaContinentScale;
             pangaeaCoastIrregularity = worldConfig.pangaeaCoastIrregularity;
+            pangaeaNoiseInfluence = worldConfig.pangaeaNoiseInfluence;
+            pangaeaLobeCount = worldConfig.pangaeaLobeCount;
+            pangaeaGulfStrength = worldConfig.pangaeaGulfStrength;
+            pangaeaPolarMargin = worldConfig.pangaeaPolarMargin;
+            pangaeaMinLandCoverage = worldConfig.pangaeaMinLandCoverage;
+            pangaeaMaxLandCoverage = worldConfig.pangaeaMaxLandCoverage;
+            pangaeaMinDominantShare = worldConfig.pangaeaMinDominantShare;
+            pangaeaMaxDominantShare = worldConfig.pangaeaMaxDominantShare;
+            pangaeaMinShapeIrregularity = worldConfig.pangaeaMinShapeIrregularity;
+            pangaeaGenerationAttempts = worldConfig.pangaeaGenerationAttempts;
 
             riverHeadwaterHalfWidth = worldConfig.riverHeadwaterHalfWidth;
             riverMouthHalfWidth = worldConfig.riverMouthHalfWidth;
@@ -542,10 +587,19 @@ namespace TerraIncognita.World
             {
                 noiseSeed = seed ^ noiseAttempt * 104729;
             }
-            int baseCycles = mapType == ProceduralHexMapType.Pangaea ? 1 :
+            int baseCycles = mapType == ProceduralHexMapType.Pangaea ? pangaeaNoiseCycles :
                 mapType == ProceduralHexMapType.FourContinents ? fourContinentsNoiseCycles :
                 mapType == ProceduralHexMapType.Archipelago ? archipelagoNoiseCycles :
                 continentsNoiseCycles;
+            if (mapType == ProceduralHexMapType.Pangaea)
+            {
+                GeneratePangaeaShapeLobes(noiseSeed);
+            }
+            else
+            {
+                pangaeaPositiveLobes = Array.Empty<PangaeaLobe>();
+                pangaeaGulfLobes = Array.Empty<PangaeaLobe>();
+            }
             landNoise = CreateNoise(noiseSeed, baseCycles, 4, 0.52f);
             detailNoise = CreateNoise(noiseSeed ^ 0x61C88647, baseCycles * 2, 3, 0.5f);
             int landWarpCycles = Mathf.Max(2, baseCycles + 1);
@@ -626,16 +680,11 @@ namespace TerraIncognita.World
             }
             else if (mapType == ProceduralHexMapType.Archipelago)
             {
-                for (int noiseAttempt = 1;
-                     noiseAttempt < archipelagoGenerationAttempts &&
-                     !IsLargestIslandWithinLimit(false);
-                     noiseAttempt++)
-                {
-                    CreateNoiseFields(noiseAttempt);
-                    GenerateHemisphereBalancedLand();
-                }
-
-                IsLargestIslandWithinLimit();
+                SelectBestArchipelagoCandidate();
+            }
+            else if (mapType == ProceduralHexMapType.Pangaea)
+            {
+                SelectBestPangaeaCandidate();
             }
 
             CalculateTileLandCoverage();
@@ -775,7 +824,352 @@ namespace TerraIncognita.World
             return countPenalty + sharePenalty;
         }
 
-        private bool IsLargestIslandWithinLimit(bool logWarning = true)
+        private void SelectBestPangaeaCandidate()
+        {
+            int bestAttempt = 0;
+            float bestPenalty = EvaluatePangaeaPenalty(
+                out float bestLargestShare,
+                out float bestLandRatio,
+                out float bestIrregularity);
+            if (bestPenalty <= 0f)
+                return;
+
+            for (int noiseAttempt = 1; noiseAttempt < pangaeaGenerationAttempts; noiseAttempt++)
+            {
+                CreateNoiseFields(noiseAttempt);
+                forcedOceanTiles = null;
+                GenerateLandTerrainGrid();
+                float penalty = EvaluatePangaeaPenalty(
+                    out float largestShare,
+                    out float landRatio,
+                    out float irregularity);
+                if (penalty < bestPenalty)
+                {
+                    bestPenalty = penalty;
+                    bestAttempt = noiseAttempt;
+                    bestLargestShare = largestShare;
+                    bestLandRatio = landRatio;
+                    bestIrregularity = irregularity;
+                    if (penalty <= 0f)
+                        return;
+                }
+            }
+
+            if (bestAttempt != pangaeaGenerationAttempts - 1)
+            {
+                CreateNoiseFields(bestAttempt);
+                forcedOceanTiles = null;
+                GenerateLandTerrainGrid();
+            }
+
+            if (bestPenalty > 0f)
+            {
+                Debug.LogWarning(
+                    $"[ProceduralHexWorld] Pangaea best candidate had dominant share {bestLargestShare:P1} " +
+                    $"(target {pangaeaMinDominantShare:P1}-{pangaeaMaxDominantShare:P1}), " +
+                    $"land coverage {bestLandRatio:P1}, and shape irregularity {bestIrregularity:F2} " +
+                    $"(target >= {pangaeaMinShapeIrregularity:F2}).",
+                    this);
+            }
+        }
+
+        private float EvaluatePangaeaPenalty(
+            out float largestShare,
+            out float landRatio,
+            out float shapeIrregularity)
+        {
+            largestShare = 0f;
+            landRatio = 0f;
+            shapeIrregularity = 1f;
+
+            int totalTiles = mapWidth * mapHeight;
+            if (totalTiles <= 0)
+                return 100f;
+
+            int totalLandTiles = 0;
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    if (tiles[column, row].IsLand)
+                        totalLandTiles++;
+                }
+            }
+
+            if (totalLandTiles == 0)
+                return 100f;
+
+            landRatio = totalLandTiles / (float)totalTiles;
+
+            var visited = new bool[mapWidth, mapHeight];
+            var frontier = new Queue<Vector2Int>();
+            int largestContinentSize = 0;
+            int largestContinentCoastEdges = 0;
+
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    if (!tiles[column, row].IsLand || visited[column, row])
+                        continue;
+
+                    int size = 0;
+                    int coastEdges = 0;
+                    frontier.Enqueue(new Vector2Int(column, row));
+                    visited[column, row] = true;
+
+                    while (frontier.Count > 0)
+                    {
+                        Vector2Int current = frontier.Dequeue();
+                        size++;
+                        List<Vector2Int> neighbors = GetNeighbors(current.x, current.y);
+                        // Missing north/south map-edge neighbors also count as open boundary edges.
+                        coastEdges += 6 - neighbors.Count;
+                        for (int i = 0; i < neighbors.Count; i++)
+                        {
+                            Vector2Int neighbor = neighbors[i];
+                            if (!tiles[neighbor.x, neighbor.y].IsLand)
+                            {
+                                coastEdges++;
+                                continue;
+                            }
+
+                            if (visited[neighbor.x, neighbor.y])
+                                continue;
+
+                            visited[neighbor.x, neighbor.y] = true;
+                            frontier.Enqueue(neighbor);
+                        }
+                    }
+
+                    if (size > largestContinentSize)
+                    {
+                        largestContinentSize = size;
+                        largestContinentCoastEdges = coastEdges;
+                    }
+                }
+            }
+
+            largestShare = largestContinentSize / (float)totalLandTiles;
+            float idealHexCirclePerimeter = 6.928f * Mathf.Sqrt(Mathf.Max(1, largestContinentSize));
+            shapeIrregularity = largestContinentCoastEdges / idealHexCirclePerimeter;
+
+            float minShare = Mathf.Min(pangaeaMinDominantShare, pangaeaMaxDominantShare);
+            float maxShare = Mathf.Max(pangaeaMinDominantShare, pangaeaMaxDominantShare);
+
+            float sharePenalty = 0f;
+            if (largestShare < minShare)
+                sharePenalty += (minShare - largestShare) * 12f;
+            else if (largestShare > maxShare)
+                sharePenalty += (largestShare - maxShare) * 4f;
+
+            float minCoverage = Mathf.Min(pangaeaMinLandCoverage, pangaeaMaxLandCoverage);
+            float maxCoverage = Mathf.Max(pangaeaMinLandCoverage, pangaeaMaxLandCoverage);
+            float coveragePenalty = 0f;
+            if (landRatio < minCoverage)
+                coveragePenalty += (minCoverage - landRatio) * 10f;
+            else if (landRatio > maxCoverage)
+                coveragePenalty += (landRatio - maxCoverage) * 10f;
+
+            float irregularityPenalty = Mathf.Max(0f, pangaeaMinShapeIrregularity - shapeIrregularity) * 3.5f;
+
+            return sharePenalty + coveragePenalty + irregularityPenalty;
+        }
+
+        private void GeneratePangaeaShapeLobes(int noiseSeed)
+        {
+            var rng = new System.Random(noiseSeed ^ 0x4E67C6A7);
+            pangaeaOceanMeridian = (float)rng.NextDouble();
+            float anchorX = Mathf.Repeat(pangaeaOceanMeridian + 0.5f, 1f);
+            float anchorY = Mathf.Lerp(0.42f, 0.58f, (float)rng.NextDouble());
+
+            int positiveCount = Mathf.Clamp(pangaeaLobeCount, 2, 5);
+            pangaeaPositiveLobes = new PangaeaLobe[positiveCount];
+            float scale = Mathf.Clamp(pangaeaContinentScale, 0.6f, 1.5f);
+
+            // Primary supercontinent spine (elongated, randomly angled).
+            float spineAngle = (float)(rng.NextDouble() * Math.PI);
+            float spineRadiusX = Mathf.Lerp(0.46f, 0.62f, (float)rng.NextDouble()) * scale;
+            float spineRadiusY = Mathf.Lerp(0.24f, 0.34f, (float)rng.NextDouble()) * scale;
+            pangaeaPositiveLobes[0] = new PangaeaLobe(
+                anchorX,
+                anchorY,
+                spineRadiusX,
+                spineRadiusY,
+                spineAngle,
+                1.0f);
+
+            // Secondary lobes/arms placed at asymmetric angles around the spine to form
+            // varied C-shapes, L-shapes, S-curves, peninsulas, and multi-lobed supercontinents.
+            float aspectScale = mapDepth > 0f ? worldWidth / mapDepth : 1.6f;
+            float baseSectorAngle = (float)(rng.NextDouble() * Math.PI * 2.0);
+            for (int i = 1; i < positiveCount; i++)
+            {
+                float sectorStep = (Mathf.PI * 2f) / (positiveCount - 1);
+                float offsetAngle = baseSectorAngle +
+                                    (i - 1) * sectorStep +
+                                    Mathf.Lerp(-0.55f, 0.55f, (float)rng.NextDouble());
+                float offsetDistance = Mathf.Lerp(0.28f, 0.48f, (float)rng.NextDouble()) * scale;
+                float lobeX = Mathf.Repeat(
+                    anchorX + Mathf.Cos(offsetAngle) * (offsetDistance / aspectScale),
+                    1f);
+                float minLobeY = Mathf.Clamp(0.08f + pangaeaPolarMargin, 0.08f, 0.4f);
+                float lobeY = Mathf.Clamp(
+                    anchorY + Mathf.Sin(offsetAngle) * offsetDistance,
+                    minLobeY,
+                    1f - minLobeY);
+                float lobeRadiusX = Mathf.Lerp(0.30f, 0.46f, (float)rng.NextDouble()) * scale;
+                float lobeRadiusY = Mathf.Lerp(0.18f, 0.29f, (float)rng.NextDouble()) * scale;
+                float lobeAngle = (float)(rng.NextDouble() * Math.PI);
+                float weight = Mathf.Lerp(0.88f, 1.0f, (float)rng.NextDouble());
+                pangaeaPositiveLobes[i] = new PangaeaLobe(
+                    lobeX,
+                    lobeY,
+                    lobeRadiusX,
+                    lobeRadiusY,
+                    lobeAngle,
+                    weight);
+            }
+
+            // Gulf/bay carving lobes: indent deep gulfs, bays, or inland seas into the flanks.
+            if (pangaeaGulfStrength > 0.01f)
+            {
+                int gulfCount = rng.NextDouble() < 0.6 ? 2 : 1;
+                pangaeaGulfLobes = new PangaeaLobe[gulfCount];
+                float gulfBaseAngle = (float)(rng.NextDouble() * Math.PI * 2.0);
+                for (int i = 0; i < gulfCount; i++)
+                {
+                    float gulfAngle = gulfBaseAngle +
+                                      i * Mathf.PI +
+                                      Mathf.Lerp(-0.75f, 0.75f, (float)rng.NextDouble());
+                    float gulfDistance = Mathf.Lerp(0.24f, 0.42f, (float)rng.NextDouble()) * scale;
+                    float gulfX = Mathf.Repeat(
+                        anchorX + Mathf.Cos(gulfAngle) * (gulfDistance / aspectScale),
+                        1f);
+                    float gulfY = Mathf.Clamp(
+                        anchorY + Mathf.Sin(gulfAngle) * gulfDistance,
+                        0.16f,
+                        0.84f);
+                    float gulfRadiusX = Mathf.Lerp(0.16f, 0.28f, (float)rng.NextDouble()) * scale;
+                    float gulfRadiusY = Mathf.Lerp(0.10f, 0.18f, (float)rng.NextDouble()) * scale;
+                    float orientation = gulfAngle + Mathf.Lerp(-0.45f, 0.45f, (float)rng.NextDouble());
+                    pangaeaGulfLobes[i] = new PangaeaLobe(
+                        gulfX,
+                        gulfY,
+                        gulfRadiusX,
+                        gulfRadiusY,
+                        orientation,
+                        1.0f);
+                }
+            }
+            else
+            {
+                pangaeaGulfLobes = Array.Empty<PangaeaLobe>();
+            }
+        }
+
+        private float EvaluatePangaeaMacroEnvelope(float nx, float ny, float broad, float detail)
+        {
+            if (pangaeaPositiveLobes == null || pangaeaPositiveLobes.Length == 0)
+                GeneratePangaeaShapeLobes(seed);
+
+            float wx = Mathf.Repeat(
+                nx + (broad - 0.5f) * 0.12f + (detail - 0.5f) * 0.04f,
+                1f);
+            float wy = Mathf.Clamp01(
+                ny + (detail - 0.5f) * 0.12f - (broad - 0.5f) * 0.04f);
+
+            float aspectScale = mapDepth > 0f ? worldWidth / mapDepth : 1.6f;
+
+            float positiveField = 0f;
+            for (int i = 0; i < pangaeaPositiveLobes.Length; i++)
+            {
+                float lobeValue = EvaluatePangaeaLobe(wx, wy, aspectScale, pangaeaPositiveLobes[i]);
+                positiveField = SmoothMax(positiveField, lobeValue, 0.22f);
+            }
+
+            float gulfField = 0f;
+            for (int i = 0; i < pangaeaGulfLobes.Length; i++)
+            {
+                float gulfValue = EvaluatePangaeaLobe(wx, wy, aspectScale, pangaeaGulfLobes[i]);
+                gulfField = SmoothMax(gulfField, gulfValue, 0.18f);
+            }
+
+            float envelope = Mathf.Clamp01(positiveField - gulfField * pangaeaGulfStrength);
+
+            float polarFade = 1f;
+            if (pangaeaPolarMargin > 0.0001f)
+            {
+                float polarInnerEdge = pangaeaPolarMargin * 0.2f;
+                polarFade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(polarInnerEdge, pangaeaPolarMargin, ny)) *
+                            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(polarInnerEdge, pangaeaPolarMargin, 1f - ny));
+            }
+            float oceanDist = Mathf.Abs(Mathf.Repeat(wx - pangaeaOceanMeridian + 0.5f, 1f) - 0.5f);
+            float meridianFade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.02f, 0.11f, oceanDist));
+
+            return envelope * polarFade * meridianFade;
+        }
+
+        private static float EvaluatePangaeaLobe(
+            float wx,
+            float wy,
+            float aspectScale,
+            PangaeaLobe lobe)
+        {
+            float dx = (Mathf.Repeat(wx - lobe.CenterX + 0.5f, 1f) - 0.5f) * aspectScale;
+            float dy = wy - lobe.CenterY;
+            float rx = (dx * lobe.CosAngle + dy * lobe.SinAngle) / lobe.RadiusX;
+            float ry = (-dx * lobe.SinAngle + dy * lobe.CosAngle) / lobe.RadiusY;
+            float distSq = rx * rx + ry * ry;
+            return Mathf.Exp(-0.35f * distSq) * lobe.Weight;
+        }
+
+        private static float SmoothMax(float a, float b, float k)
+        {
+            if (k <= 0.0001f)
+                return Mathf.Max(a, b);
+            float h = Mathf.Clamp01(0.5f + 0.5f * (b - a) / k);
+            return Mathf.Lerp(a, b, h) + k * h * (1f - h);
+        }
+
+        private void SelectBestArchipelagoCandidate()
+        {
+            int bestAttempt = 0;
+            float bestLargestShare = GetLargestLandmassShare();
+            if (bestLargestShare <= archipelagoMaxIslandShare)
+                return;
+
+            for (int noiseAttempt = 1; noiseAttempt < archipelagoGenerationAttempts; noiseAttempt++)
+            {
+                CreateNoiseFields(noiseAttempt);
+                GenerateHemisphereBalancedLand();
+                float largestShare = GetLargestLandmassShare();
+                if (largestShare < bestLargestShare)
+                {
+                    bestLargestShare = largestShare;
+                    bestAttempt = noiseAttempt;
+                    if (largestShare <= archipelagoMaxIslandShare)
+                        return;
+                }
+            }
+
+            if (bestAttempt != archipelagoGenerationAttempts - 1)
+            {
+                CreateNoiseFields(bestAttempt);
+                GenerateHemisphereBalancedLand();
+            }
+
+            if (bestLargestShare > archipelagoMaxIslandShare)
+            {
+                Debug.LogWarning(
+                    $"[ProceduralHexWorld] Largest Archipelago island is {bestLargestShare:P1} " +
+                    $"of land, above the configured {archipelagoMaxIslandShare:P1} limit. " +
+                    "Increase archipelago noise cycles or reduce its land threshold.",
+                    this);
+            }
+        }
+
+        private float GetLargestLandmassShare()
         {
             int totalLandTiles = 0;
             for (int row = 0; row < mapHeight; row++)
@@ -788,7 +1182,7 @@ namespace TerraIncognita.World
             }
 
             if (totalLandTiles == 0)
-                return false;
+                return 1f;
 
             var visited = new bool[mapWidth, mapHeight];
             var frontier = new Queue<Vector2Int>();
@@ -826,18 +1220,7 @@ namespace TerraIncognita.World
                 }
             }
 
-            float largestShare = largestIsland / (float)totalLandTiles;
-            bool withinLimit = largestShare <= archipelagoMaxIslandShare;
-            if (!withinLimit && logWarning)
-            {
-                Debug.LogWarning(
-                    $"[ProceduralHexWorld] Largest Archipelago island is {largestShare:P1} " +
-                    $"of land, above the configured {archipelagoMaxIslandShare:P1} limit. " +
-                    "Increase archipelago noise cycles or reduce its land threshold.",
-                    this);
-            }
-
-            return withinLimit;
+            return largestIsland / (float)totalLandTiles;
         }
 
         private void GenerateHemisphereBalancedLand()
@@ -1035,15 +1418,108 @@ namespace TerraIncognita.World
 
         private void SeparateNarrowContinentConnections()
         {
+            if (!enableIsthmusSeparation)
+                return;
+
             if (mapType != ProceduralHexMapType.Continents &&
-                mapType != ProceduralHexMapType.FourContinents)
+                mapType != ProceduralHexMapType.FourContinents &&
+                mapType != ProceduralHexMapType.Archipelago)
             {
                 return;
             }
 
-            int[,] distanceToWater = CalculateDistanceToWater();
-            int[,] labels = new int[mapWidth, mapHeight];
-            bool[,] visited = new bool[mapWidth, mapHeight];
+            bool isArchipelago = mapType == ProceduralHexMapType.Archipelago;
+            int maxErosionDepth = isArchipelago
+                ? archipelagoNarrowConnectionMaxDistanceToWater
+                : narrowConnectionMaxDistanceToWater;
+            int baseMinCoreTiles = isArchipelago
+                ? Mathf.Max(2, isthmusMinimumCoreTiles / 2)
+                : Mathf.Max(4, isthmusMinimumCoreTiles);
+
+            var accumulatedForcedOcean = new bool[mapWidth, mapHeight];
+            bool anyCut = false;
+
+            // Multi-scale progressive erosion: detect narrow necks from 1-tile half-width up to maxErosionDepth.
+            // Checking smaller erosion depths first ensures medium/smaller landmasses (which might disappear
+            // at larger erosion depths) still get cleanly separated from neighboring landmasses.
+            for (int erosionLevel = 1; erosionLevel <= maxErosionDepth; erosionLevel++)
+            {
+                int[,] distanceToWater = CalculateDistanceToWater();
+                int minimumCoreSize = isArchipelago
+                    ? baseMinCoreTiles
+                    : Mathf.Max(
+                        baseMinCoreTiles,
+                        landTileCount / (erosionLevel == 1 ? 140 : 90));
+
+                if (SeparateIsthmusesAtErosionLevel(
+                        distanceToWater,
+                        erosionLevel,
+                        minimumCoreSize,
+                        accumulatedForcedOcean))
+                {
+                    anyCut = true;
+                }
+            }
+
+            // Pinch-point bridge pass: sever remaining 1-tile-wide land bridges (especially between small islands
+            // whose interiors are too thin to register as deep cores).
+            if (removePinchPointBridges)
+            {
+                int minSideTiles = isArchipelago ? 4 : 8;
+                if (RemovePinchPointLandBridges(minSideTiles, accumulatedForcedOcean))
+                    anyCut = true;
+            }
+
+            if (!anyCut)
+                return;
+
+            // Remove tiny 1-2 tile land debris specks created immediately next to carved straits.
+            CleanupStraitDebrisIslands(accumulatedForcedOcean, isArchipelago ? 1 : 2);
+
+            forcedOceanTiles = accumulatedForcedOcean;
+
+            // Re-synchronize tiles whose continuous center sample is pushed underwater by the smooth strait blend.
+            landTileCount = 0;
+            desertTileCount = 0;
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    if (accumulatedForcedOcean[column, row])
+                    {
+                        ConvertTileToForcedOcean(tile);
+                        continue;
+                    }
+
+                    if (tile.IsLand && HasAdjacentForcedOcean(column, row, accumulatedForcedOcean))
+                    {
+                        Vector3 center = GetTileCenter(column, row, 0f);
+                        if (!SampleTerrain(center.x, center.z).IsLand)
+                        {
+                            ConvertTileToForcedOcean(tile);
+                            continue;
+                        }
+                    }
+
+                    if (tile.IsLand)
+                    {
+                        landTileCount++;
+                        if (tile.Terrain == ProceduralHexTerrain.Desert)
+                            desertTileCount++;
+                    }
+                }
+            }
+        }
+
+        private bool SeparateIsthmusesAtErosionLevel(
+            int[,] distanceToWater,
+            int erosionLevel,
+            int minimumCoreSize,
+            bool[,] accumulatedForcedOcean)
+        {
+            var labels = new int[mapWidth, mapHeight];
+            var visited = new bool[mapWidth, mapHeight];
             var frontier = new Queue<Vector2Int>();
             var component = new List<Vector2Int>();
             for (int row = 0; row < mapHeight; row++)
@@ -1052,14 +1528,13 @@ namespace TerraIncognita.World
                     labels[column, row] = -1;
             }
 
-            int minimumCoreSize = Mathf.Max(8, landTileCount / 80);
             int coreCount = 0;
             for (int row = 0; row < mapHeight; row++)
             {
                 for (int column = 0; column < mapWidth; column++)
                 {
                     if (!tiles[column, row].IsLand ||
-                        distanceToWater[column, row] <= narrowConnectionMaxDistanceToWater ||
+                        distanceToWater[column, row] <= erosionLevel ||
                         visited[column, row])
                     {
                         continue;
@@ -1077,8 +1552,7 @@ namespace TerraIncognita.World
                         {
                             Vector2Int neighbor = neighbors[i];
                             if (!tiles[neighbor.x, neighbor.y].IsLand ||
-                                distanceToWater[neighbor.x, neighbor.y] <=
-                                narrowConnectionMaxDistanceToWater ||
+                                distanceToWater[neighbor.x, neighbor.y] <= erosionLevel ||
                                 visited[neighbor.x, neighbor.y])
                             {
                                 continue;
@@ -1102,7 +1576,7 @@ namespace TerraIncognita.World
             }
 
             if (coreCount < 2)
-                return;
+                return false;
 
             frontier.Clear();
             for (int row = 0; row < mapHeight; row++)
@@ -1148,10 +1622,8 @@ namespace TerraIncognita.World
                         if (!tiles[neighbor.x, neighbor.y].IsLand ||
                             labels[neighbor.x, neighbor.y] < 0 ||
                             labels[neighbor.x, neighbor.y] == labels[column, row] ||
-                            distanceToWater[column, row] >
-                            narrowConnectionMaxDistanceToWater ||
-                            distanceToWater[neighbor.x, neighbor.y] >
-                            narrowConnectionMaxDistanceToWater)
+                            distanceToWater[column, row] > erosionLevel ||
+                            distanceToWater[neighbor.x, neighbor.y] > erosionLevel)
                         {
                             continue;
                         }
@@ -1171,55 +1643,286 @@ namespace TerraIncognita.World
             }
 
             if (cutTileCount == 0)
-                return;
+                return false;
 
-            bool[,] expandedCutTiles = (bool[,])cutTiles.Clone();
+            bool[,] expandedCutTiles = ExpandCutMask(
+                cutTiles,
+                distanceToWater,
+                erosionLevel + 1,
+                isthmusChannelExpansionPasses);
+
             for (int row = 0; row < mapHeight; row++)
             {
                 for (int column = 0; column < mapWidth; column++)
                 {
-                    if (!cutTiles[column, row])
+                    if (!expandedCutTiles[column, row])
                         continue;
 
-                    List<Vector2Int> neighbors = GetNeighbors(column, row);
-                    for (int i = 0; i < neighbors.Count; i++)
+                    accumulatedForcedOcean[column, row] = true;
+                    ConvertTileToForcedOcean(tiles[column, row]);
+                }
+            }
+
+            return true;
+        }
+
+        private bool RemovePinchPointLandBridges(
+            int minimumSideTiles,
+            bool[,] accumulatedForcedOcean)
+        {
+            bool anyRemoved = false;
+            var cyclicNeighbors = new Vector2Int[6];
+            var isLandNeighbor = new bool[6];
+            var seedGroups = new List<Vector2Int>(3);
+
+            // Up to 2 passes to catch chained 1-tile pinch bridges without eroding normal coastlines.
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var pinchCuts = new bool[mapWidth, mapHeight];
+                int pinchCount = 0;
+
+                for (int row = 0; row < mapHeight; row++)
+                {
+                    for (int column = 0; column < mapWidth; column++)
                     {
-                        Vector2Int neighbor = neighbors[i];
-                        if (tiles[neighbor.x, neighbor.y].IsLand &&
-                            distanceToWater[neighbor.x, neighbor.y] <=
-                            narrowConnectionMaxDistanceToWater + 1)
+                        if (!tiles[column, row].IsLand)
+                            continue;
+
+                        GetCyclicNeighbors(column, row, cyclicNeighbors, isLandNeighbor);
+
+                        int waterRuns = 0;
+                        seedGroups.Clear();
+                        for (int i = 0; i < 6; i++)
                         {
-                            expandedCutTiles[neighbor.x, neighbor.y] = true;
+                            bool currentLand = isLandNeighbor[i];
+                            bool prevLand = isLandNeighbor[(i + 5) % 6];
+                            if (!currentLand && prevLand)
+                                waterRuns++;
+                            if (currentLand && !prevLand)
+                                seedGroups.Add(cyclicNeighbors[i]);
+                        }
+
+                        if (waterRuns < 2 || seedGroups.Count < 2)
+                            continue;
+
+                        // Confirm at least two land groups on opposite sides of this pinch tile
+                        // reach substantial landmass areas without passing through this tile.
+                        int substantialSides = 0;
+                        var blockedTile = new Vector2Int(column, row);
+                        for (int g = 0; g < seedGroups.Count; g++)
+                        {
+                            if (CountReachableLandTiles(seedGroups[g], blockedTile, minimumSideTiles) >= minimumSideTiles)
+                                substantialSides++;
+                        }
+
+                        if (substantialSides >= 2)
+                        {
+                            pinchCuts[column, row] = true;
+                            pinchCount++;
+                        }
+                    }
+                }
+
+                if (pinchCount == 0)
+                    break;
+
+                anyRemoved = true;
+                int[,] distanceToWater = CalculateDistanceToWater();
+                int expansionPasses = Mathf.Min(1, isthmusChannelExpansionPasses);
+                bool[,] expandedPinchCuts = ExpandCutMask(
+                    pinchCuts,
+                    distanceToWater,
+                    1,
+                    expansionPasses);
+
+                for (int row = 0; row < mapHeight; row++)
+                {
+                    for (int column = 0; column < mapWidth; column++)
+                    {
+                        if (!expandedPinchCuts[column, row])
+                            continue;
+
+                        accumulatedForcedOcean[column, row] = true;
+                        ConvertTileToForcedOcean(tiles[column, row]);
+                    }
+                }
+            }
+
+            return anyRemoved;
+        }
+
+        private bool[,] ExpandCutMask(
+            bool[,] initialCutTiles,
+            int[,] distanceToWater,
+            int maxAllowedDistanceToWater,
+            int expansionPasses)
+        {
+            bool[,] currentMask = (bool[,])initialCutTiles.Clone();
+            for (int pass = 0; pass < expansionPasses; pass++)
+            {
+                bool[,] nextMask = (bool[,])currentMask.Clone();
+                for (int row = 0; row < mapHeight; row++)
+                {
+                    for (int column = 0; column < mapWidth; column++)
+                    {
+                        if (!currentMask[column, row])
+                            continue;
+
+                        List<Vector2Int> neighbors = GetNeighbors(column, row);
+                        for (int i = 0; i < neighbors.Count; i++)
+                        {
+                            Vector2Int neighbor = neighbors[i];
+                            if (tiles[neighbor.x, neighbor.y].IsLand &&
+                                distanceToWater[neighbor.x, neighbor.y] <= maxAllowedDistanceToWater)
+                            {
+                                nextMask[neighbor.x, neighbor.y] = true;
+                            }
+                        }
+                    }
+                }
+
+                currentMask = nextMask;
+            }
+
+            return currentMask;
+        }
+
+        private void CleanupStraitDebrisIslands(bool[,] accumulatedForcedOcean, int maxDebrisSize)
+        {
+            if (maxDebrisSize <= 0)
+                return;
+
+            var visited = new bool[mapWidth, mapHeight];
+            var frontier = new Queue<Vector2Int>();
+            var component = new List<Vector2Int>();
+
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    if (!tiles[column, row].IsLand || visited[column, row])
+                        continue;
+
+                    component.Clear();
+                    frontier.Enqueue(new Vector2Int(column, row));
+                    visited[column, row] = true;
+                    bool touchesCarvedStrait = false;
+
+                    while (frontier.Count > 0)
+                    {
+                        Vector2Int current = frontier.Dequeue();
+                        component.Add(current);
+                        if (HasAdjacentForcedOcean(current.x, current.y, accumulatedForcedOcean))
+                            touchesCarvedStrait = true;
+
+                        List<Vector2Int> neighbors = GetNeighbors(current.x, current.y);
+                        for (int i = 0; i < neighbors.Count; i++)
+                        {
+                            Vector2Int neighbor = neighbors[i];
+                            if (!tiles[neighbor.x, neighbor.y].IsLand || visited[neighbor.x, neighbor.y])
+                                continue;
+
+                            visited[neighbor.x, neighbor.y] = true;
+                            frontier.Enqueue(neighbor);
+                        }
+                    }
+
+                    if (touchesCarvedStrait && component.Count <= maxDebrisSize)
+                    {
+                        for (int i = 0; i < component.Count; i++)
+                        {
+                            Vector2Int debris = component[i];
+                            accumulatedForcedOcean[debris.x, debris.y] = true;
+                            ConvertTileToForcedOcean(tiles[debris.x, debris.y]);
                         }
                     }
                 }
             }
+        }
 
-            forcedOceanTiles = expandedCutTiles;
-            landTileCount = 0;
-            desertTileCount = 0;
-            for (int row = 0; row < mapHeight; row++)
+        private int CountReachableLandTiles(Vector2Int start, Vector2Int blocked, int limit)
+        {
+            if (start == blocked || !tiles[start.x, start.y].IsLand)
+                return 0;
+
+            var visited = new HashSet<Vector2Int> { blocked, start };
+            var frontier = new Queue<Vector2Int>();
+            frontier.Enqueue(start);
+            int count = 0;
+
+            while (frontier.Count > 0 && count < limit)
             {
-                for (int column = 0; column < mapWidth; column++)
-                {
-                    HexTile tile = tiles[column, row];
-                    if (expandedCutTiles[column, row])
-                    {
-                        tile.IsLand = false;
-                        tile.Elevation = -0.18f;
-                        tile.Feature = ProceduralHexFeature.None;
-                        tile.Resource = ProceduralHexResource.None;
-                        continue;
-                    }
+                Vector2Int current = frontier.Dequeue();
+                count++;
+                if (count >= limit)
+                    return count;
 
-                    if (tile.IsLand)
-                    {
-                        landTileCount++;
-                        if (tile.Terrain == ProceduralHexTerrain.Desert)
-                            desertTileCount++;
-                    }
+                List<Vector2Int> neighbors = GetNeighbors(current.x, current.y);
+                for (int i = 0; i < neighbors.Count; i++)
+                {
+                    Vector2Int neighbor = neighbors[i];
+                    if (!tiles[neighbor.x, neighbor.y].IsLand || !visited.Add(neighbor))
+                        continue;
+
+                    frontier.Enqueue(neighbor);
                 }
             }
+
+            return count;
+        }
+
+        private void GetCyclicNeighbors(
+            int column,
+            int row,
+            Vector2Int[] outNeighbors,
+            bool[] outIsLand)
+        {
+            // Pointy-top odd-r cyclic clockwise order: E, NE, NW, W, SW, SE
+            bool isEven = (row & 1) == 0;
+            int[] dx = isEven
+                ? new[] { 1, 0, -1, -1, -1, 0 }
+                : new[] { 1, 1, 0, -1, 0, 1 };
+            int[] dy = { 0, 1, 1, 0, -1, -1 };
+
+            for (int i = 0; i < 6; i++)
+            {
+                int nx = (column + dx[i]) % mapWidth;
+                if (nx < 0)
+                    nx += mapWidth;
+                int ny = row + dy[i];
+                if (ny < 0 || ny >= mapHeight)
+                {
+                    outNeighbors[i] = new Vector2Int(nx, Mathf.Clamp(ny, 0, mapHeight - 1));
+                    outIsLand[i] = false;
+                }
+                else
+                {
+                    outNeighbors[i] = new Vector2Int(nx, ny);
+                    outIsLand[i] = tiles[nx, ny].IsLand;
+                }
+            }
+        }
+
+        private bool HasAdjacentForcedOcean(int column, int row, bool[,] mask)
+        {
+            List<Vector2Int> neighbors = GetNeighbors(column, row);
+            for (int i = 0; i < neighbors.Count; i++)
+            {
+                Vector2Int neighbor = neighbors[i];
+                if (mask[neighbor.x, neighbor.y])
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static void ConvertTileToForcedOcean(HexTile tile)
+        {
+            tile.IsLand = false;
+            tile.Elevation = -0.18f;
+            tile.Terrain = ProceduralHexTerrain.DeepOcean;
+            tile.Feature = ProceduralHexFeature.None;
+            tile.Resource = ProceduralHexResource.None;
         }
 
         private void MarkInlandLakes()
@@ -1410,9 +2113,13 @@ namespace TerraIncognita.World
                         dx / (Mathf.Sqrt(3f) * tileRadius * 0.5f),
                         (dx + Mathf.Sqrt(3f) * dz) /
                         (Mathf.Sqrt(3f) * tileRadius));
+                    float coastPerturb = coastNoise != null && isthmusCoastNoiseStrength > 0f
+                        ? (Noise01(coastNoise, worldX, worldZ) - 0.5f) * isthmusCoastNoiseStrength
+                        : 0f;
+                    float effectiveDistance = hexDistance + coastPerturb;
                     blend = Mathf.Max(
                         blend,
-                        1f - Mathf.SmoothStep(1f, 1.3f, hexDistance));
+                        1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.95f, 1.42f, effectiveDistance)));
                 }
             }
 
@@ -1421,20 +2128,13 @@ namespace TerraIncognita.World
 
         private float GetLandScore(float nx, float ny, float broad, float detail, float coast)
         {
-            float variation = (broad - 0.5f) * 0.75f + (detail - 0.5f) * 0.2f;
             switch (mapType)
             {
                 case ProceduralHexMapType.Pangaea:
                 {
-                    float warpedX = Mathf.Repeat(
-                        nx + (broad - 0.5f) * 0.14f + (detail - 0.5f) * 0.05f,
-                        1f);
-                    float warpedY = Mathf.Clamp01(
-                        ny + (detail - 0.5f) * 0.14f - (broad - 0.5f) * 0.05f);
-                    float xBand = 0.5f + 0.5f * Mathf.Cos(warpedX * Mathf.PI * 2f);
-                    float yBand = 1f - Mathf.Abs(warpedY - 0.5f) * 2f;
-                    float shapeScore = xBand * (0.42f + 0.72f * yBand) +
-                                       variation * 0.3f;
+                    float organicNoise = broadNoiseWeight * broad + (1f - broadNoiseWeight) * detail;
+                    float macroEnvelope = EvaluatePangaeaMacroEnvelope(nx, ny, broad, detail);
+                    float shapeScore = macroEnvelope + (organicNoise - 0.5f) * (pangaeaNoiseInfluence * 1.45f);
                     return AddCoastIrregularity(shapeScore, coast, pangaeaLandThreshold, pangaeaCoastIrregularity);
                 }
                 case ProceduralHexMapType.Continents:
@@ -4511,6 +5211,34 @@ namespace TerraIncognita.World
                 WetlandWeight = wetlandWeight;
                 ForestWeight = forestWeight;
                 BiomeColor = biomeColor;
+            }
+        }
+
+        private readonly struct PangaeaLobe
+        {
+            public readonly float CenterX;
+            public readonly float CenterY;
+            public readonly float RadiusX;
+            public readonly float RadiusY;
+            public readonly float CosAngle;
+            public readonly float SinAngle;
+            public readonly float Weight;
+
+            public PangaeaLobe(
+                float centerX,
+                float centerY,
+                float radiusX,
+                float radiusY,
+                float angleRadians,
+                float weight)
+            {
+                CenterX = centerX;
+                CenterY = centerY;
+                RadiusX = Mathf.Max(0.02f, radiusX);
+                RadiusY = Mathf.Max(0.02f, radiusY);
+                CosAngle = Mathf.Cos(angleRadians);
+                SinAngle = Mathf.Sin(angleRadians);
+                Weight = weight;
             }
         }
 

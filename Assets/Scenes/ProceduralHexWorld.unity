@@ -432,15 +432,21 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.ProceduralHexWorld
   worldConfig: {fileID: 0}
   mapSize: 4
-  mapType: 0
-  seed: 577279
+  mapType: 1
+  seed: 1600751
   playerCount: 6
   landDomainWarpStrength: 6.5
   coastDetailStrength: 0.16
   broadNoiseWeight: 0.72
   minimumHemisphereLandShare: 0.3
   maximumHemisphereLandScoreBias: 0.8
+  enableIsthmusSeparation: 1
   narrowConnectionMaxDistanceToWater: 3
+  archipelagoNarrowConnectionMaxDistanceToWater: 2
+  isthmusMinimumCoreTiles: 6
+  isthmusChannelExpansionPasses: 1
+  isthmusCoastNoiseStrength: 0.22
+  removePinchPointBridges: 1
   continentsNoiseCycles: 3
   continentsLandThreshold: 0.53
   continentsMinMajorCount: 2
@@ -448,7 +454,7 @@ MonoBehaviour:
   continentsMaxDominantShare: 0.5
   continentsGenerationAttempts: 28
   fourContinentsNoiseCycles: 5
-  fourContinentsLandThreshold: 0.535
+  fourContinentsLandThreshold: 0.54
   fourContinentsMinMajorCount: 4
   fourContinentsMajorMinShare: 0.085
   fourContinentsMaxDominantShare: 0.38
@@ -459,8 +465,19 @@ MonoBehaviour:
   archipelagoLandThreshold: 0.54
   archipelagoNoiseCycles: 12
   archipelagoGenerationAttempts: 16
-  pangaeaLandThreshold: 0.5
+  pangaeaNoiseCycles: 3
+  pangaeaLandThreshold: 0.49
+  pangaeaContinentScale: 1
   pangaeaCoastIrregularity: 0.55
+  pangaeaNoiseInfluence: 0.54
+  pangaeaLobeCount: 3
+  pangaeaGulfStrength: 0.38
+  pangaeaMinLandCoverage: 0.34
+  pangaeaMaxLandCoverage: 0.56
+  pangaeaMinDominantShare: 0.74
+  pangaeaMaxDominantShare: 0.99
+  pangaeaMinShapeIrregularity: 1.65
+  pangaeaGenerationAttempts: 24
   tileRadius: 1
   renderSubdivisions: 5
   generateOnStart: 1
@@ -484,7 +501,7 @@ MonoBehaviour:
   hillRidgeStart: 0.6
   snowHeight: 0.72
   snowHeightFade: 0.48
-  snowTempStart: 0.16
+  snowTempStart: 0.2
   snowTempEnd: 0.28
   coastalSnowSuppression: 0.85
   riverbankBlendStrength: 0.45
