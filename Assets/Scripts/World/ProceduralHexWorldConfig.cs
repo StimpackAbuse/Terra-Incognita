@@ -14,7 +14,7 @@ namespace TerraIncognita.World
         [Range(0.1f, 0.5f)] public float minimumHemisphereLandShare = 0.3f;
         [Range(0.1f, 1.5f)] public float maximumHemisphereLandScoreBias = 0.8f;
 
-        [Header("Isthmus Separation (Continents, Four Continents, Archipelago)")]
+        [Header("Isthmus Separation (Continents, Small Continents, Archipelago)")]
         public bool enableIsthmusSeparation = true;
         [Range(1, 6)] public int narrowConnectionMaxDistanceToWater = 3;
         [Range(1, 4)] public int archipelagoNarrowConnectionMaxDistanceToWater = 2;
@@ -31,15 +31,15 @@ namespace TerraIncognita.World
         [Range(0.35f, 0.75f)] public float continentsMaxDominantShare = 0.60f;
         [Range(1, 64)] public int continentsGenerationAttempts = 28;
 
-        [Header("Four Continents (Organic Variation)")]
-        [Range(3, 10)] public int fourContinentsNoiseCycles = 5;
-        [Range(0.45f, 0.62f)] public float fourContinentsLandThreshold = 0.535f;
-        [Range(3, 8)] public int fourContinentsMinMajorCount = 4;
-        [Range(0.05f, 0.2f)] public float fourContinentsMajorMinShare = 0.085f;
-        [Range(0.22f, 0.55f)] public float fourContinentsMaxDominantShare = 0.38f;
-        [Range(1, 64)] public int fourContinentsGenerationAttempts = 36;
-        [Range(0f, 0.3f)] public float fourContinentsHumidityBoost = 0.06f;
-        [Range(2, 8)] public int fourContinentsClimateNoiseCycles = 4;
+        [Header("Small Continents (Organic Variation)")]
+        [Range(3, 10)] public int smallContinentsNoiseCycles = 5;
+        [Range(0.45f, 0.62f)] public float smallContinentsLandThreshold = 0.535f;
+        [Range(3, 8)] public int smallContinentsMinMajorCount = 4;
+        [Range(0.05f, 0.2f)] public float smallContinentsMajorMinShare = 0.085f;
+        [Range(0.22f, 0.55f)] public float smallContinentsMaxDominantShare = 0.38f;
+        [Range(1, 64)] public int smallContinentsGenerationAttempts = 36;
+        [Range(0f, 0.3f)] public float smallContinentsHumidityBoost = 0.06f;
+        [Range(2, 8)] public int smallContinentsClimateNoiseCycles = 4;
 
         [Header("Archipelago")]
         [Range(0.03f, 0.2f)] public float archipelagoMaxIslandShare = 0.12f;

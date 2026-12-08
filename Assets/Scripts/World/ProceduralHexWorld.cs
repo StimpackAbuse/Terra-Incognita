@@ -20,7 +20,7 @@ namespace TerraIncognita.World
     {
         Continents,
         Pangaea,
-        FourContinents,
+        SmallContinents,
         Archipelago
     }
 
@@ -98,7 +98,7 @@ namespace TerraIncognita.World
         [SerializeField, Range(0.1f, 0.5f)] private float minimumHemisphereLandShare = 0.3f;
         [SerializeField, Range(0.1f, 1.5f)] private float maximumHemisphereLandScoreBias = 0.8f;
 
-        [Header("Isthmus Separation (Continents, Four Continents, Archipelago)")]
+        [Header("Isthmus Separation (Continents, Small Continents, Archipelago)")]
         [SerializeField] private bool enableIsthmusSeparation = true;
         [SerializeField, Range(1, 6)] private int narrowConnectionMaxDistanceToWater = 3;
         [SerializeField, Range(1, 4)] private int archipelagoNarrowConnectionMaxDistanceToWater = 2;
@@ -115,15 +115,15 @@ namespace TerraIncognita.World
         [SerializeField, Range(0.35f, 0.75f)] private float continentsMaxDominantShare = 0.60f;
         [SerializeField, Range(1, 64)] private int continentsGenerationAttempts = 28;
 
-        [Header("Four Continents (Organic Variation)")]
-        [SerializeField, Range(3, 10)] private int fourContinentsNoiseCycles = 5;
-        [SerializeField, Range(0.45f, 0.62f)] private float fourContinentsLandThreshold = 0.535f;
-        [SerializeField, Range(3, 8)] private int fourContinentsMinMajorCount = 4;
-        [SerializeField, Range(0.05f, 0.2f)] private float fourContinentsMajorMinShare = 0.085f;
-        [SerializeField, Range(0.22f, 0.55f)] private float fourContinentsMaxDominantShare = 0.38f;
-        [SerializeField, Range(1, 64)] private int fourContinentsGenerationAttempts = 36;
-        [SerializeField, Range(0f, 0.3f)] private float fourContinentsHumidityBoost = 0.06f;
-        [SerializeField, Range(2, 8)] private int fourContinentsClimateNoiseCycles = 4;
+        [Header("Small Continents (Organic Variation)")]
+        [SerializeField, Range(3, 10)] private int smallContinentsNoiseCycles = 5;
+        [SerializeField, Range(0.45f, 0.62f)] private float smallContinentsLandThreshold = 0.535f;
+        [SerializeField, Range(3, 8)] private int smallContinentsMinMajorCount = 4;
+        [SerializeField, Range(0.05f, 0.2f)] private float smallContinentsMajorMinShare = 0.085f;
+        [SerializeField, Range(0.22f, 0.55f)] private float smallContinentsMaxDominantShare = 0.38f;
+        [SerializeField, Range(1, 64)] private int smallContinentsGenerationAttempts = 36;
+        [SerializeField, Range(0f, 0.3f)] private float smallContinentsHumidityBoost = 0.06f;
+        [SerializeField, Range(2, 8)] private int smallContinentsClimateNoiseCycles = 4;
 
         [Header("Archipelago")]
         [SerializeField, Range(0.03f, 0.2f)] private float archipelagoMaxIslandShare = 0.12f;
@@ -533,14 +533,14 @@ namespace TerraIncognita.World
             continentsMaxDominantShare = worldConfig.continentsMaxDominantShare;
             continentsGenerationAttempts = worldConfig.continentsGenerationAttempts;
 
-            fourContinentsNoiseCycles = worldConfig.fourContinentsNoiseCycles;
-            fourContinentsLandThreshold = worldConfig.fourContinentsLandThreshold;
-            fourContinentsMinMajorCount = worldConfig.fourContinentsMinMajorCount;
-            fourContinentsMajorMinShare = worldConfig.fourContinentsMajorMinShare;
-            fourContinentsMaxDominantShare = worldConfig.fourContinentsMaxDominantShare;
-            fourContinentsGenerationAttempts = worldConfig.fourContinentsGenerationAttempts;
-            fourContinentsHumidityBoost = worldConfig.fourContinentsHumidityBoost;
-            fourContinentsClimateNoiseCycles = worldConfig.fourContinentsClimateNoiseCycles;
+            smallContinentsNoiseCycles = worldConfig.smallContinentsNoiseCycles;
+            smallContinentsLandThreshold = worldConfig.smallContinentsLandThreshold;
+            smallContinentsMinMajorCount = worldConfig.smallContinentsMinMajorCount;
+            smallContinentsMajorMinShare = worldConfig.smallContinentsMajorMinShare;
+            smallContinentsMaxDominantShare = worldConfig.smallContinentsMaxDominantShare;
+            smallContinentsGenerationAttempts = worldConfig.smallContinentsGenerationAttempts;
+            smallContinentsHumidityBoost = worldConfig.smallContinentsHumidityBoost;
+            smallContinentsClimateNoiseCycles = worldConfig.smallContinentsClimateNoiseCycles;
 
             archipelagoMaxIslandShare = worldConfig.archipelagoMaxIslandShare;
             archipelagoLandThreshold = worldConfig.archipelagoLandThreshold;
@@ -588,7 +588,7 @@ namespace TerraIncognita.World
                 noiseSeed = seed ^ noiseAttempt * 104729;
             }
             int baseCycles = mapType == ProceduralHexMapType.Pangaea ? pangaeaNoiseCycles :
-                mapType == ProceduralHexMapType.FourContinents ? fourContinentsNoiseCycles :
+                mapType == ProceduralHexMapType.SmallContinents ? smallContinentsNoiseCycles :
                 mapType == ProceduralHexMapType.Archipelago ? archipelagoNoiseCycles :
                 continentsNoiseCycles;
             if (mapType == ProceduralHexMapType.Pangaea)
@@ -615,8 +615,8 @@ namespace TerraIncognita.World
                 Mathf.Max(1, mapWidth / 3),
                 2,
                 0.5f);
-            int moistureCycles = mapType == ProceduralHexMapType.FourContinents
-                ? fourContinentsClimateNoiseCycles
+            int moistureCycles = mapType == ProceduralHexMapType.SmallContinents
+                ? smallContinentsClimateNoiseCycles
                 : 2;
             moistureNoise = CreateNoise(noiseSeed ^ 0x4CF5AD43, moistureCycles, 3, 0.55f);
             ridgeNoise = CreateNoise(noiseSeed ^ 0x2A6B4C31, baseCycles * 4, 4, 0.48f);
@@ -669,14 +669,14 @@ namespace TerraIncognita.World
                     continentsMaxDominantShare,
                     "Continents");
             }
-            else if (mapType == ProceduralHexMapType.FourContinents)
+            else if (mapType == ProceduralHexMapType.SmallContinents)
             {
                 SelectBestOrganicContinentCandidate(
-                    fourContinentsGenerationAttempts,
-                    fourContinentsMinMajorCount,
-                    fourContinentsMajorMinShare,
-                    fourContinentsMaxDominantShare,
-                    "FourContinents");
+                    smallContinentsGenerationAttempts,
+                    smallContinentsMinMajorCount,
+                    smallContinentsMajorMinShare,
+                    smallContinentsMaxDominantShare,
+                    "SmallContinents");
             }
             else if (mapType == ProceduralHexMapType.Archipelago)
             {
@@ -1335,7 +1335,7 @@ namespace TerraIncognita.World
         private bool IsHemisphereBalancedMap()
         {
             return mapType == ProceduralHexMapType.Continents ||
-                   mapType == ProceduralHexMapType.FourContinents ||
+                   mapType == ProceduralHexMapType.SmallContinents ||
                    mapType == ProceduralHexMapType.Archipelago;
         }
 
@@ -1422,7 +1422,7 @@ namespace TerraIncognita.World
                 return;
 
             if (mapType != ProceduralHexMapType.Continents &&
-                mapType != ProceduralHexMapType.FourContinents &&
+                mapType != ProceduralHexMapType.SmallContinents &&
                 mapType != ProceduralHexMapType.Archipelago)
             {
                 return;
@@ -2006,7 +2006,7 @@ namespace TerraIncognita.World
             float climateBroad = Noise01(landNoise, climateX, climateZ);
             float coast = mapType == ProceduralHexMapType.Continents ||
                           mapType == ProceduralHexMapType.Pangaea ||
-                          mapType == ProceduralHexMapType.FourContinents
+                          mapType == ProceduralHexMapType.SmallContinents
                 ? Noise01(coastNoise, worldX, worldZ)
                 : 0.5f;
             float moisture = Noise01(moistureNoise, climateX, climateZ);
@@ -2045,8 +2045,8 @@ namespace TerraIncognita.World
             float subtropicalDry = Mathf.Exp(-Mathf.Pow((climateLatitude - 0.30f) / 0.14f, 2f)) * 0.18f;
             float humidity = Mathf.Clamp01(
                 0.04f + moisture * 0.78f + equatorRain - subtropicalDry +
-                (mapType == ProceduralHexMapType.FourContinents
-                    ? fourContinentsHumidityBoost
+                (mapType == ProceduralHexMapType.SmallContinents
+                    ? smallContinentsHumidityBoost
                     : 0f));
             ProceduralHexTerrain terrain = ClassifyTerrain(
                 isLand,
@@ -2163,7 +2163,7 @@ namespace TerraIncognita.World
                     return AddCoastIrregularity(shapeScore, coast, pangaeaLandThreshold, pangaeaCoastIrregularity);
                 }
                 case ProceduralHexMapType.Continents:
-                case ProceduralHexMapType.FourContinents:
+                case ProceduralHexMapType.SmallContinents:
                 {
                     float baseScore = broadNoiseWeight * broad + (1f - broadNoiseWeight) * detail;
                     return AddCoastIrregularity(baseScore, coast, GetLandThreshold(), coastDetailStrength);
@@ -2186,8 +2186,8 @@ namespace TerraIncognita.World
 
         private float GetLandThreshold()
         {
-            if (mapType == ProceduralHexMapType.FourContinents)
-                return fourContinentsLandThreshold;
+            if (mapType == ProceduralHexMapType.SmallContinents)
+                return smallContinentsLandThreshold;
             if (mapType == ProceduralHexMapType.Archipelago)
                 return archipelagoLandThreshold;
             return mapType == ProceduralHexMapType.Continents
@@ -2258,7 +2258,7 @@ namespace TerraIncognita.World
                 return;
 
             bool isContinents = mapType == ProceduralHexMapType.Continents ||
-                                mapType == ProceduralHexMapType.FourContinents;
+                                mapType == ProceduralHexMapType.SmallContinents;
             float minimumSourceElevation = mapType == ProceduralHexMapType.Archipelago
                 ? 0.3f
                 : isContinents

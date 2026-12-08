@@ -453,14 +453,14 @@ MonoBehaviour:
   continentsMajorMinShare: 0.3
   continentsMaxDominantShare: 0.5
   continentsGenerationAttempts: 28
-  fourContinentsNoiseCycles: 5
-  fourContinentsLandThreshold: 0.54
-  fourContinentsMinMajorCount: 4
-  fourContinentsMajorMinShare: 0.085
-  fourContinentsMaxDominantShare: 0.38
-  fourContinentsGenerationAttempts: 36
-  fourContinentsHumidityBoost: 0.14
-  fourContinentsClimateNoiseCycles: 4
+  smallContinentsNoiseCycles: 5
+  smallContinentsLandThreshold: 0.54
+  smallContinentsMinMajorCount: 4
+  smallContinentsMajorMinShare: 0.085
+  smallContinentsMaxDominantShare: 0.38
+  smallContinentsGenerationAttempts: 36
+  smallContinentsHumidityBoost: 0.14
+  smallContinentsClimateNoiseCycles: 4
   archipelagoMaxIslandShare: 0.1
   archipelagoLandThreshold: 0.54
   archipelagoNoiseCycles: 12
