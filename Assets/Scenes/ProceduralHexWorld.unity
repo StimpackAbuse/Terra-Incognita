@@ -432,8 +432,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.ProceduralHexWorld
   worldConfig: {fileID: 0}
   mapSize: 4
-  mapType: 1
-  seed: 1600751
+  mapType: 0
+  seed: 1598324
   playerCount: 6
   landDomainWarpStrength: 6.5
   coastDetailStrength: 0.16
@@ -472,6 +472,7 @@ MonoBehaviour:
   pangaeaNoiseInfluence: 0.54
   pangaeaLobeCount: 3
   pangaeaGulfStrength: 0.38
+  pangaeaPolarMargin: 0
   pangaeaMinLandCoverage: 0.34
   pangaeaMaxLandCoverage: 0.56
   pangaeaMinDominantShare: 0.74

@@ -2025,7 +2025,10 @@ namespace TerraIncognita.World
                     northernWeight);
             }
             float forcedOceanBlend = GetForcedOceanBlend(worldX, worldZ);
-            score = Mathf.Lerp(score, threshold - 0.16f, forcedOceanBlend);
+            if (forcedOceanBlend > 0f)
+            {
+                score = Mathf.Lerp(score, Mathf.Min(score, threshold - 0.16f), forcedOceanBlend);
+            }
             float landBlend = Mathf.SmoothStep(
                 0f,
                 1f,
@@ -2081,23 +2084,41 @@ namespace TerraIncognita.World
             float centerZ = 1.5f * tileRadius * (mapHeight - 1) * 0.5f;
             int row = Mathf.RoundToInt(
                 (worldZ + centerZ) / (1.5f * tileRadius));
-            if (row < 0 || row >= mapHeight)
+            if (row < -2 || row >= mapHeight + 2)
                 return 0f;
 
-            float wrappedWorldX =
-                Mathf.Repeat(worldX + worldWidth * 0.5f, worldWidth) -
+            float warpScale = tileRadius * (0.35f + isthmusCoastNoiseStrength * 2.0f);
+            float warpX = 0f;
+            float warpZ = 0f;
+            if (isthmusCoastNoiseStrength > 0f && detailNoise != null && coastNoise != null)
+            {
+                warpX = ((Noise01(detailNoise, worldX, worldZ) - 0.5f) * 1.15f +
+                         (Noise01(coastNoise, worldX, worldZ) - 0.5f) * 0.75f) * warpScale;
+                warpZ = ((Noise01(detailNoise, worldX + 37.3f, worldZ - 19.7f) - 0.5f) * 1.15f +
+                         (Noise01(coastNoise, worldX - 23.1f, worldZ + 41.9f) - 0.5f) * 0.75f) * warpScale;
+            }
+
+            float warpedWorldX =
+                Mathf.Repeat(worldX + warpX + worldWidth * 0.5f, worldWidth) -
                 worldWidth * 0.5f;
-            float centerX = wrappedWorldX + worldWidth * 0.5f;
-            float blend = 0f;
-            for (int candidateRow = Mathf.Max(0, row - 1);
-                 candidateRow <= Mathf.Min(mapHeight - 1, row + 1);
-                 candidateRow++)
+            float warpedWorldZ = worldZ + warpZ;
+            float centerX = warpedWorldX + worldWidth * 0.5f;
+            int warpedRow = Mathf.RoundToInt(
+                (warpedWorldZ + centerZ) / (1.5f * tileRadius));
+
+            float minDistance = float.MaxValue;
+            bool foundAny = false;
+            float invTileRadius = 1f / Mathf.Max(0.0001f, tileRadius);
+            int rowMin = Mathf.Max(0, warpedRow - 2);
+            int rowMax = Mathf.Min(mapHeight - 1, warpedRow + 2);
+
+            for (int candidateRow = rowMin; candidateRow <= rowMax; candidateRow++)
             {
                 float columnOffset = candidateRow % 2 == 0 ? 0f : 0.5f;
                 int nearestColumn = Mathf.RoundToInt(
                     centerX / (Mathf.Sqrt(3f) * tileRadius) - columnOffset);
-                for (int columnOffsetIndex = -1;
-                     columnOffsetIndex <= 1;
+                for (int columnOffsetIndex = -2;
+                     columnOffsetIndex <= 2;
                      columnOffsetIndex++)
                 {
                     int column = nearestColumn + columnOffsetIndex;
@@ -2106,24 +2127,28 @@ namespace TerraIncognita.World
                         continue;
 
                     Vector3 tileCenter = GetTileCenter(column, candidateRow, 0f);
-                    float dx = Mathf.Abs(wrappedWorldX - tileCenter.x);
+                    float dx = Mathf.Abs(warpedWorldX - tileCenter.x);
                     dx = Mathf.Min(dx, worldWidth - dx);
-                    float dz = Mathf.Abs(worldZ - tileCenter.z);
-                    float hexDistance = Mathf.Max(
-                        dx / (Mathf.Sqrt(3f) * tileRadius * 0.5f),
-                        (dx + Mathf.Sqrt(3f) * dz) /
-                        (Mathf.Sqrt(3f) * tileRadius));
-                    float coastPerturb = coastNoise != null && isthmusCoastNoiseStrength > 0f
-                        ? (Noise01(coastNoise, worldX, worldZ) - 0.5f) * isthmusCoastNoiseStrength
-                        : 0f;
-                    float effectiveDistance = hexDistance + coastPerturb;
-                    blend = Mathf.Max(
-                        blend,
-                        1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.95f, 1.42f, effectiveDistance)));
+                    float dz = warpedWorldZ - tileCenter.z;
+                    float euclideanDistance = Mathf.Sqrt(dx * dx + dz * dz) * invTileRadius;
+
+                    if (!foundAny)
+                    {
+                        minDistance = euclideanDistance;
+                        foundAny = true;
+                    }
+                    else
+                    {
+                        // Smooth-min rounds out junctions between adjacent carved hexes so no blocky corners appear.
+                        minDistance = -SmoothMax(-minDistance, -euclideanDistance, 0.75f);
+                    }
                 }
             }
 
-            return blend;
+            if (!foundAny)
+                return 0f;
+
+            return 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.95f, 2.35f, minDistance));
         }
 
         private float GetLandScore(float nx, float ny, float broad, float detail, float coast)
