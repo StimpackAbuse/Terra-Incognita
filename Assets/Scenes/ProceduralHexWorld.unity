@@ -432,8 +432,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.ProceduralHexWorld
   worldConfig: {fileID: 0}
   mapSize: 4
-  mapType: 0
-  seed: 1534911
+  mapType: 3
+  seed: 1518396
   playerCount: 6
   landDomainWarpStrength: 6.5
   coastDetailStrength: 0.16
@@ -552,7 +552,7 @@ MonoBehaviour:
   enableTributaries: 1
   tributaryDensity: 0.65
   enableMountainRanges: 1
-  mountainRangeCount: 8
+  mountainRangeCount: 15
   mountainRangeMinLength: 6
   mountainRangeMaxLength: 16
   mountainRangeWidthInTiles: 1.65
@@ -562,6 +562,7 @@ MonoBehaviour:
   mountainRangeWarpStrength: 2.8
   mountainRangeBranchChance: 0.28
   mountainRangeCoastMargin: 1
+  mountainRangeRiverMargin: 2
   mountainRangeTileThreshold: 0.45
   mountainFoothillThreshold: 0.22
   enableCanyonPasses: 1
@@ -572,13 +573,61 @@ MonoBehaviour:
   canyonPassCarveStrength: 0.88
   ensureLandmassConnectivity: 1
   minRegionTilesForAutoPass: 6
-  enableCoastalCliffs: 1
-  coastalCliffCoverage: 0.36
-  coastalCliffNoiseCycles: 7
-  coastalCliffHeight: 0.62
-  coastalCliffSteepness: 3.2
-  excludeCliffsNearRiverMouths: 1
-  excludeCliffsNearFords: 1
+  coastalConfig: {fileID: 0}
+  coastalSettings:
+    minOpenOceanTileCount: 24
+    minOpenOceanWaterShare: 0.08
+    enableCoastalCliffs: 1
+    cliffTargetCoverage: 0.48
+    cliffClusterNoiseCycles: 4
+    headlandAffinity: 0.65
+    minAdjacentOpenOceanForHeadland: 2
+    cliffStretchProbability: 0.88
+    minCliffStretchLengthTiles: 2
+    maxCliffStretchLengthTiles: 14
+    ensureIslandBeachAccess: 1
+    minWalkableCoastFraction: 0.22
+    excludeNearRiverMouths: 1
+    riverMouthExclusionRadiusTiles: 1.2
+    excludeNearFords: 1
+    fordExclusionRadiusTiles: 0.95
+    excludeHighMountains: 1
+    cliffShelfHeight: 0.88
+    cliffMinRimHeight: 0.78
+    cliffDropSteepness: 7.5
+    cliffFaceReliefStrength: 0.08
+    cliffBaseWaterDepth: 0.26
+    cliffFaceSlopeStart: 0.1
+    cliffFaceSlopeEnd: 0.3
+    cliffRockBaseColor: {r: 0.38, g: 0.31, b: 0.25, a: 1}
+    cliffRockHighlightColor: {r: 0.58, g: 0.5, b: 0.41, a: 1}
+    cliffRockCreviceColor: {r: 0.2, g: 0.16, b: 0.13, a: 1}
+    cliffStrataScale: 6.5
+    cliffWetBandHeight: 0.12
+    useCoastalOceanShader: 1
+    oceanMeshSubdivisions: 3
+    deepOceanColor: {r: 0.07, g: 0.24, b: 0.38, a: 1}
+    midOceanColor: {r: 0.13, g: 0.38, b: 0.5, a: 1}
+    shallowWaterColor: {r: 0.27, g: 0.58, b: 0.62, a: 1}
+    lakeWaterColor: {r: 0.15, g: 0.44, b: 0.56, a: 1}
+    shorelineFoamColor: {r: 0.88, g: 0.94, b: 0.96, a: 0.85}
+    shallowWaterDepth: 0.16
+    deepWaterDepth: 0.28
+    shorelineFoamWidth: 0.16
+    cliffFoamBoost: 0.45
+    foamWaveSpeed: 0.85
+    foamNoiseScale: 3.2
+    waterRippleScale: 2.6
+    waterRippleStrength: 0.08
+    waterSmoothness: 0.72
+    riverMouthFlareStart: 0.72
+    riverMouthFlareMultiplier: 1.85
+    riverMouthCarveDepth: 0.11
+    riverMouthCarveWidthMultiplier: 1.75
+    riverMouthFadeLengthInTileRadii: 0.65
+    cliffNavBlockThreshold: 0.3
+    cliffNavBlockMinSlope: 36
+    cliffNavFaceBandMaxHeight: 1.85
   enablePolarGlaciers: 1
   polarGlacierLatitudeStart: 0.85
   polarGlacierEdgeNoiseStrength: 0.055
@@ -622,7 +671,6 @@ MonoBehaviour:
   mountainObstacleMinHeight: 2.25
   mountainObstacleSlope: 52
   mountainNavObstacleThreshold: 0.42
-  coastalCliffNavSlope: 48
   canyonPassNavThreshold: 0.32
   wetlandNavThreshold: 0.35
   bakeFordNavArea: 0

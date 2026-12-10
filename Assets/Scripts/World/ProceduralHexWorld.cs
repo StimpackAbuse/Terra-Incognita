@@ -88,6 +88,13 @@ namespace TerraIncognita.World
         private static readonly int CoastalSnowSuppressionProperty = Shader.PropertyToID("_CoastalSnowSuppression");
         private static readonly int RiverbankBlendStrengthProperty = Shader.PropertyToID("_RiverbankBlendStrength");
         private static readonly int ShoreBlendProperty = Shader.PropertyToID("_ShoreBlend");
+        private static readonly int CoastalCliffBaseColorProperty = Shader.PropertyToID("_CoastalCliffBaseColor");
+        private static readonly int CoastalCliffHighlightColorProperty = Shader.PropertyToID("_CoastalCliffHighlightColor");
+        private static readonly int CoastalCliffCreviceColorProperty = Shader.PropertyToID("_CoastalCliffCreviceColor");
+        private static readonly int CoastalCliffSlopeStartProperty = Shader.PropertyToID("_CoastalCliffSlopeStart");
+        private static readonly int CoastalCliffSlopeEndProperty = Shader.PropertyToID("_CoastalCliffSlopeEnd");
+        private static readonly int CoastalCliffStrataScaleProperty = Shader.PropertyToID("_CoastalCliffStrataScale");
+        private static readonly int CoastalCliffWetHeightProperty = Shader.PropertyToID("_CoastalCliffWetHeight");
         private static readonly int OverlayOpacityProperty = Shader.PropertyToID("_Opacity");
         private static readonly int OverlayFadeStartProperty = Shader.PropertyToID("_DistanceFadeStart");
         private static readonly int OverlayFadeEndProperty = Shader.PropertyToID("_DistanceFadeEnd");
@@ -251,6 +258,7 @@ namespace TerraIncognita.World
         [SerializeField, Range(0f, 8f)] private float mountainRangeWarpStrength = 2.8f;
         [SerializeField, Range(0f, 0.6f)] private float mountainRangeBranchChance = 0.28f;
         [SerializeField, Range(0, 4)] private int mountainRangeCoastMargin = 1;
+        [SerializeField, Range(1, 5)] private int mountainRangeRiverMargin = 2;
         [SerializeField, Range(0.25f, 0.85f)] private float mountainRangeTileThreshold = 0.45f;
         [SerializeField, Range(0.15f, 0.6f)] private float mountainFoothillThreshold = 0.22f;
 
@@ -264,14 +272,9 @@ namespace TerraIncognita.World
         [SerializeField] private bool ensureLandmassConnectivity = true;
         [SerializeField, Range(2, 40)] private int minRegionTilesForAutoPass = 6;
 
-        [Header("Coastal Cliffs")]
-        [SerializeField] private bool enableCoastalCliffs = true;
-        [SerializeField, Range(0f, 1f)] private float coastalCliffCoverage = 0.36f;
-        [SerializeField, Range(2, 16)] private int coastalCliffNoiseCycles = 7;
-        [SerializeField, Range(0.15f, 1.6f)] private float coastalCliffHeight = 0.62f;
-        [SerializeField, Range(1.2f, 6f)] private float coastalCliffSteepness = 3.2f;
-        [SerializeField] private bool excludeCliffsNearRiverMouths = true;
-        [SerializeField] private bool excludeCliffsNearFords = true;
+        [Header("Coastal Generation & Cliffs")]
+        [SerializeField] private CoastalGenerationConfig coastalConfig;
+        [SerializeField] private CoastalGenerationSettings coastalSettings = new CoastalGenerationSettings();
 
         [Header("Polar Glaciers (Floating Ocean Icebergs)")]
         [SerializeField] private bool enablePolarGlaciers = true;
@@ -325,7 +328,6 @@ namespace TerraIncognita.World
         [SerializeField, Range(1.2f, 4.5f)] private float mountainObstacleMinHeight = 2.25f;
         [SerializeField, Range(20f, 75f)] private float mountainObstacleSlope = 52f;
         [SerializeField, Range(0.2f, 0.9f)] private float mountainNavObstacleThreshold = 0.42f;
-        [SerializeField, Range(20f, 75f)] private float coastalCliffNavSlope = 48f;
         [SerializeField, Range(0.2f, 0.9f)] private float canyonPassNavThreshold = 0.32f;
         [SerializeField, Range(0.2f, 0.9f)] private float wetlandNavThreshold = 0.35f;
         [SerializeField] private bool bakeFordNavArea = false;
@@ -458,6 +460,9 @@ namespace TerraIncognita.World
             GenerateFeatures(random);
             GenerateRivers(random);
             GeneratePostRiverTerrainFeatures(random);
+            GenerateMountainRangeFeatures(random);
+            GenerateSelectiveCoastalCliffs(random);
+            RefreshTileDataFromTerrainFeatures();
             PlaceResources(random);
             PlaceStartingLocations();
             BuildVisuals();
@@ -646,6 +651,11 @@ namespace TerraIncognita.World
 
         private void ApplyWorldConfigIfAssigned()
         {
+            if (coastalConfig != null && coastalConfig.settings != null)
+            {
+                coastalSettings = coastalConfig.settings.Clone();
+            }
+
             if (worldConfig == null)
                 return;
 
@@ -727,6 +737,7 @@ namespace TerraIncognita.World
             mountainRangeWarpStrength = worldConfig.mountainRangeWarpStrength;
             mountainRangeBranchChance = worldConfig.mountainRangeBranchChance;
             mountainRangeCoastMargin = worldConfig.mountainRangeCoastMargin;
+            mountainRangeRiverMargin = worldConfig.mountainRangeRiverMargin;
             mountainRangeTileThreshold = worldConfig.mountainRangeTileThreshold;
             mountainFoothillThreshold = worldConfig.mountainFoothillThreshold;
 
@@ -739,13 +750,10 @@ namespace TerraIncognita.World
             ensureLandmassConnectivity = worldConfig.ensureLandmassConnectivity;
             minRegionTilesForAutoPass = worldConfig.minRegionTilesForAutoPass;
 
-            enableCoastalCliffs = worldConfig.enableCoastalCliffs;
-            coastalCliffCoverage = worldConfig.coastalCliffCoverage;
-            coastalCliffNoiseCycles = worldConfig.coastalCliffNoiseCycles;
-            coastalCliffHeight = worldConfig.coastalCliffHeight;
-            coastalCliffSteepness = worldConfig.coastalCliffSteepness;
-            excludeCliffsNearRiverMouths = worldConfig.excludeCliffsNearRiverMouths;
-            excludeCliffsNearFords = worldConfig.excludeCliffsNearFords;
+            if (coastalConfig == null && worldConfig.coastalSettings != null)
+            {
+                coastalSettings = worldConfig.coastalSettings.Clone();
+            }
 
             enablePolarGlaciers = worldConfig.enablePolarGlaciers;
             polarGlacierLatitudeStart = worldConfig.polarGlacierLatitudeStart;
@@ -793,7 +801,6 @@ namespace TerraIncognita.World
             mountainObstacleMinHeight = worldConfig.mountainObstacleMinHeight;
             mountainObstacleSlope = worldConfig.mountainObstacleSlope;
             mountainNavObstacleThreshold = worldConfig.mountainNavObstacleThreshold;
-            coastalCliffNavSlope = worldConfig.coastalCliffNavSlope;
             canyonPassNavThreshold = worldConfig.canyonPassNavThreshold;
             wetlandNavThreshold = worldConfig.wetlandNavThreshold;
             bakeFordNavArea = worldConfig.bakeFordNavArea;
@@ -2226,6 +2233,43 @@ namespace TerraIncognita.World
             }
         }
 
+        private float EvaluateRawLandScore(float worldX, float worldZ, float threshold)
+        {
+            float nx = Mathf.Repeat(worldX + worldWidth * 0.5f, worldWidth) / worldWidth;
+            float ny = Mathf.Clamp01((worldZ + mapDepth * 0.5f) / mapDepth);
+            float landWarpX = landWarpXNoise != null && landDomainWarpStrength > 0f
+                ? (Noise01(landWarpXNoise, worldX, worldZ) - 0.5f) * 2f * landDomainWarpStrength
+                : 0f;
+            float landWarpZ = landWarpZNoise != null && landDomainWarpStrength > 0f
+                ? (Noise01(landWarpZNoise, worldX, worldZ) - 0.5f) * 2f * landDomainWarpStrength
+                : 0f;
+            float broad = Noise01(landNoise, worldX + landWarpX, worldZ + landWarpZ);
+            float detail = Noise01(detailNoise, worldX + landWarpX * 0.5f, worldZ + landWarpZ * 0.5f);
+            float coast = mapType == ProceduralHexMapType.Continents ||
+                          mapType == ProceduralHexMapType.Pangaea ||
+                          mapType == ProceduralHexMapType.SmallContinents
+                ? Noise01(coastNoise, worldX, worldZ)
+                : 0.5f;
+            float score = GetLandScore(nx, ny, broad, detail, coast);
+            if (IsHemisphereBalancedMap())
+            {
+                float northernWeight = Mathf.SmoothStep(
+                    0f,
+                    1f,
+                    Mathf.InverseLerp(0.45f, 0.55f, ny));
+                score += Mathf.Lerp(
+                    southernLandScoreBias,
+                    northernLandScoreBias,
+                    northernWeight);
+            }
+            float forcedOceanBlend = GetForcedOceanBlend(worldX, worldZ);
+            if (forcedOceanBlend > 0f)
+            {
+                score = Mathf.Lerp(score, Mathf.Min(score, threshold - 0.16f), forcedOceanBlend);
+            }
+            return score;
+        }
+
         private TerrainSample SampleTerrain(float worldX, float worldZ)
         {
             float nx = Mathf.Repeat(worldX + worldWidth * 0.5f, worldWidth) / worldWidth;
@@ -2279,15 +2323,39 @@ namespace TerraIncognita.World
                 Mathf.InverseLerp(threshold - 0.12f, threshold + 0.12f, score));
             TerrainFeatureWeights features = SampleTerrainFeatureWeights(worldX, worldZ);
 
-            // Coastal cliffs sharpen shoreline transitions and add a rocky headland shelf
-            if (features.CoastalCliff > 0.001f)
+            // Coastal cliffs form a genuine steep elevation drop/step directly in the terrain mesh.
+            // Normalize score distance by local |grad(score)| so cliff faces have a consistent,
+            // crisp world-space slope regardless of map size, map type, or shallow noise gradients.
+            CoastalGenerationSettings coastalCfg = GetCoastalSettings();
+            float cliffBlend = 0f;
+            float steepLandBlend = landBlend;
+            if (coastalCfg.enableCoastalCliffs && features.CoastalCliff > 0.001f)
             {
-                float steepBand = 0.12f / Mathf.Max(1f, coastalCliffSteepness);
-                float steepLandBlend = Mathf.SmoothStep(
-                    0f,
-                    1f,
-                    Mathf.InverseLerp(threshold - steepBand, threshold + steepBand, score));
-                landBlend = Mathf.Lerp(landBlend, steepLandBlend, features.CoastalCliff);
+                cliffBlend = Mathf.SmoothStep(0.05f, 0.65f, features.CoastalCliff);
+                float signedScoreDelta = score - threshold;
+                float cliffRunWidth = Mathf.Clamp(
+                    tileRadius * 2.4f / Mathf.Max(2f, coastalCfg.cliffDropSteepness),
+                    0.22f,
+                    1.15f);
+
+                if (Mathf.Abs(signedScoreDelta) < 0.16f)
+                {
+                    float gradEps = Mathf.Max(0.08f, tileRadius * 0.18f);
+                    float dSx = (EvaluateRawLandScore(worldX + gradEps, worldZ, threshold) - score) / gradEps;
+                    float dSz = (EvaluateRawLandScore(worldX, worldZ + gradEps, threshold) - score) / gradEps;
+                    float gradMag = Mathf.Max(0.006f, Mathf.Sqrt(dSx * dSx + dSz * dSz));
+                    float signedShoreDist = signedScoreDelta / gradMag;
+                    steepLandBlend = Mathf.SmoothStep(
+                        0f,
+                        1f,
+                        Mathf.InverseLerp(-cliffRunWidth * 0.45f, cliffRunWidth * 0.55f, signedShoreDist));
+                }
+                else
+                {
+                    steepLandBlend = signedScoreDelta > 0f ? 1f : 0f;
+                }
+
+                landBlend = Mathf.Lerp(landBlend, steepLandBlend, cliffBlend);
             }
 
             float inland = Mathf.Clamp01((score - threshold) / 0.42f);
@@ -2305,10 +2373,13 @@ namespace TerraIncognita.World
                 elevation = Mathf.Max(basinMinElevation, elevation - basinDepth * features.Basin);
             }
 
-            // Coastal cliff headland elevation
-            if (features.CoastalCliff > 0.001f)
+            // Coastal cliff headland shelf elevation (elevates the headland rim before dropping to water)
+            if (cliffBlend > 0.001f)
             {
-                elevation += coastalCliffHeight * features.CoastalCliff;
+                float cliffTopElevation = Mathf.Max(
+                    elevation + coastalCfg.cliffShelfHeight * 0.45f,
+                    coastalCfg.cliffMinRimHeight + coastalCfg.cliffShelfHeight * 0.55f);
+                elevation = Mathf.Lerp(elevation, cliffTopElevation, cliffBlend);
             }
 
             // Tectonic mountain ranges
@@ -2334,7 +2405,16 @@ namespace TerraIncognita.World
                 elevation = Mathf.Lerp(elevation, Mathf.Min(elevation, wetlandFlattenHeight), marshBlend);
             }
 
-            float height = Mathf.Lerp(-0.18f, elevation, landBlend);
+            float baseWaterHeight = cliffBlend > 0.001f
+                ? Mathf.Lerp(-0.18f, -coastalCfg.cliffBaseWaterDepth, cliffBlend)
+                : -0.18f;
+            float cliffFaceRelief = 0f;
+            if (cliffBlend > 0.001f && coastalCfg.cliffFaceReliefStrength > 0.0001f)
+            {
+                float faceMid = 4f * steepLandBlend * (1f - steepLandBlend);
+                cliffFaceRelief = (detail - 0.5f) * 2f * coastalCfg.cliffFaceReliefStrength * faceMid * cliffBlend;
+            }
+            float height = Mathf.Lerp(baseWaterHeight, elevation, landBlend) + cliffFaceRelief;
 
             // Coastal shallows gently raise the submerged seabed (staying below sea level y = 0)
             // so they never protrude into round land peninsulas or block river mouths.
@@ -3305,14 +3385,14 @@ namespace TerraIncognita.World
             }
 
             var layers = new List<MeshLayer>();
-            Mesh terrainMesh = BuildSmoothTerrainMesh(curvedRiverSegments);
+            Mesh terrainMesh = BuildSmoothTerrainMesh(curvedRiverSegments, out TerrainHeightGrid heightGrid);
             generatedMeshes.Add(terrainMesh);
             layers.Add(new MeshLayer("Smooth Terrain", terrainMesh, terrainMaterial, true, false));
             AddNavMeshAreaLayers(layers, terrainMesh, curvedRiverSegments);
 
-            Mesh oceanMesh = BuildOceanMesh();
+            Mesh oceanMesh = BuildCoastalOceanMesh(heightGrid);
             generatedMeshes.Add(oceanMesh);
-            layers.Add(new MeshLayer("Ocean", oceanMesh, oceanMaterial, false, true));
+            layers.Add(new MeshLayer("Ocean", oceanMesh, CreateCoastalOceanMaterial(), false, true));
 
             if (showHexGridOverlay)
             {
@@ -3606,6 +3686,7 @@ namespace TerraIncognita.World
                     {
                         ApplyTerrainBlendProperties(properties);
                     }
+                    ApplyCoastalCliffShaderProperties(properties);
                     renderer.SetPropertyBlock(properties);
                 }
             }
@@ -3642,7 +3723,9 @@ namespace TerraIncognita.World
             NotifyChunksChangedForNavMesh();
         }
 
-        private Mesh BuildSmoothTerrainMesh(List<CurvedRiverSegment> curvedRiverSegments)
+        private Mesh BuildSmoothTerrainMesh(
+            List<CurvedRiverSegment> curvedRiverSegments,
+            out TerrainHeightGrid heightGrid)
         {
             int segmentsX = mapWidth * renderSubdivisions;
             int segmentsZ = mapHeight * renderSubdivisions;
@@ -3669,13 +3752,43 @@ namespace TerraIncognita.World
                 {
                     float worldX = startX + column * stepX;
                     int index = row * columns + column;
+
+                    // Mirror exact seam column (column == segmentsX) from column == 0 so wrapped
+                    // world copies always meet with bit-for-bit identical height and vertex attributes.
+                    if (column == segmentsX)
+                    {
+                        int seamSource = row * columns;
+                        heights[index] = heights[seamSource];
+                        vertices[index] = new Vector3(worldX, heights[seamSource], worldZ);
+                        colors[index] = colors[seamSource];
+                        climateData.Add(climateData[seamSource]);
+                        biomeColors.Add(biomeColors[seamSource]);
+                        surfaceData.Add(surfaceData[seamSource]);
+                        uvs.Add(new Vector2(1f, row / (float)segmentsZ));
+                        continue;
+                    }
                     TerrainSample sample = SampleTerrain(worldX, worldZ);
                     TerrainFeatureWeights featureWeights = SampleTerrainFeatureWeights(worldX, worldZ);
                     float riverbankBlend = SampleRiverbankBlend(worldX, worldZ, curvedRiverSegments, out float riverbedCarve);
+                    float riverMouthMask = SampleRiverMouthMask(worldX, worldZ);
+                    CoastalGenerationSettings coastalCfg = GetCoastalSettings();
                     float effectiveCarve = riverbedCarve * (1f - featureWeights.Ford * 0.65f);
-                    float carvedHeight = sample.Height > 0.04f
-                        ? Mathf.Max(0.01f, sample.Height - effectiveCarve * riverbedCarveDepth)
-                        : sample.Height;
+                    float carvedHeight;
+                    if (riverMouthMask > 0.01f && effectiveCarve > 0.01f)
+                    {
+                        // Smoothly carve the estuary channel through the shoreline so terrain never blocks river mouths
+                        float mouthCarve = effectiveCarve * Mathf.Lerp(
+                            riverbedCarveDepth,
+                            coastalCfg.riverMouthCarveDepth,
+                            riverMouthMask);
+                        carvedHeight = sample.Height - mouthCarve;
+                    }
+                    else
+                    {
+                        carvedHeight = sample.Height > 0.04f
+                            ? Mathf.Max(0.01f, sample.Height - effectiveCarve * riverbedCarveDepth)
+                            : sample.Height;
+                    }
                     heights[index] = carvedHeight;
                     vertices[index] = new Vector3(worldX, carvedHeight, worldZ);
                     HexBiomeInfluence neighborInfluence = SampleHexBiomeInfluence(
@@ -3694,14 +3807,10 @@ namespace TerraIncognita.World
                         sample.Ridge,
                         neighborInfluence.Ridge,
                         hexNeighborInfluence);
-                    if (featureWeights.CoastalCliff > 0.01f)
-                    {
-                        blendedRidge = Mathf.Max(blendedRidge, 0.55f + featureWeights.CoastalCliff * 0.35f);
-                    }
                     float blendedShore = Mathf.Max(
                         sample.BeachBlend,
                         neighborInfluence.ShoreBlend * hexNeighborInfluence) *
-                        (1f - featureWeights.CoastalCliff * 0.9f);
+                        (1f - featureWeights.CoastalCliff * 0.92f);
                     Color blendedBiomeColor = Color.Lerp(
                         sample.BiomeColor,
                         neighborInfluence.BiomeColor,
@@ -3710,7 +3819,7 @@ namespace TerraIncognita.World
                         riverbankBlend,
                         0f,
                         blendedShore,
-                        1f);
+                        Mathf.Clamp01(featureWeights.CoastalCliff));
                     climateData.Add(new Vector4(
                         sample.Latitude,
                         blendedTemperature,
@@ -3794,6 +3903,7 @@ namespace TerraIncognita.World
             mesh.SetUVs(3, surfaceData);
             mesh.SetTriangles(triangles, 0, false);
             mesh.RecalculateBounds();
+            heightGrid = new TerrainHeightGrid(heights, columns, rows, startX, startZ, stepX, stepZ);
             return mesh;
         }
 
@@ -3868,7 +3978,9 @@ namespace TerraIncognita.World
                         new Vector2(localX, worldZ),
                         seg.Start,
                         seg.End);
-                    float carveRadius = Mathf.Max(tileRadius * 0.14f, seg.HalfWidth * 1.6f);
+                    float riverMouthBoost = SampleRiverMouthMask(worldX, worldZ);
+                    float carveWidthMult = Mathf.Lerp(1.6f, Mathf.Max(1.6f, GetCoastalSettings().riverMouthCarveWidthMultiplier), riverMouthBoost);
+                    float carveRadius = Mathf.Max(tileRadius * 0.14f, seg.HalfWidth * carveWidthMult);
                     float candidateCarve = 1f - Mathf.SmoothStep(
                         seg.HalfWidth * 0.35f,
                         carveRadius,
@@ -4279,10 +4391,13 @@ namespace TerraIncognita.World
                         float flow = Mathf.Lerp(nodeFlows[f0], nodeFlows[f1], flowIndex - f0);
                         float flowFactor = Mathf.Min(1.65f, Mathf.Sqrt(flow));
                         float baseWidth = Mathf.Lerp(minHalfWidth, maxHalfWidth, Mathf.Pow(t, 0.85f));
-                        if (reachesWater && t > 0.8f)
+                        CoastalGenerationSettings coastalCfg = GetCoastalSettings();
+                        float flareStart = Mathf.Clamp(coastalCfg.riverMouthFlareStart, 0.5f, 0.95f);
+                        if (reachesWater && t > flareStart)
                         {
-                            float estuary = Mathf.SmoothStep(0.8f, 1f, t);
-                            baseWidth *= Mathf.Lerp(1f, riverMouthWidthScale, estuary);
+                            float estuary = Mathf.SmoothStep(flareStart, 1f, t);
+                            float targetMouthScale = Mathf.Max(riverMouthWidthScale, coastalCfg.riverMouthFlareMultiplier);
+                            baseWidth *= Mathf.Lerp(1f, targetMouthScale, estuary * estuary);
                         }
                         float joinTaper = joinsMainstem
                             ? Mathf.Lerp(1f, confluenceWidthScale, Mathf.SmoothStep(0.65f, 1f, t))
@@ -4656,9 +4771,10 @@ namespace TerraIncognita.World
                 extended.Add(points[i]);
 
             Vector3 anchor = extended[extended.Count - 1];
+            CoastalGenerationSettings coastalCfg = GetCoastalSettings();
             float desiredExtension = Mathf.Max(
                 tileRadius * 0.45f,
-                tileRadius * riverMouthExtensionInTileRadii);
+                tileRadius * Mathf.Max(riverMouthExtensionInTileRadii, coastalCfg.riverMouthFadeLengthInTileRadii));
 
             Vector3 mouthTarget = waterTarget;
             mouthTarget.y = riverWaterSurfaceOffset;
@@ -5440,6 +5556,18 @@ namespace TerraIncognita.World
             properties.SetFloat(ShoreBlendProperty, shoreBlend);
         }
 
+        private void ApplyCoastalCliffShaderProperties(MaterialPropertyBlock properties)
+        {
+            CoastalGenerationSettings cfg = GetCoastalSettings();
+            properties.SetColor(CoastalCliffBaseColorProperty, cfg.cliffRockBaseColor);
+            properties.SetColor(CoastalCliffHighlightColorProperty, cfg.cliffRockHighlightColor);
+            properties.SetColor(CoastalCliffCreviceColorProperty, cfg.cliffRockCreviceColor);
+            properties.SetFloat(CoastalCliffSlopeStartProperty, cfg.cliffFaceSlopeStart);
+            properties.SetFloat(CoastalCliffSlopeEndProperty, Mathf.Max(cfg.cliffFaceSlopeEnd, cfg.cliffFaceSlopeStart + 0.04f));
+            properties.SetFloat(CoastalCliffStrataScaleProperty, cfg.cliffStrataScale);
+            properties.SetFloat(CoastalCliffWetHeightProperty, cfg.cliffWetBandHeight);
+        }
+
         private void RefreshChunkMaterialProperties()
         {
             var terrainProperties = new MaterialPropertyBlock();
@@ -5448,6 +5576,7 @@ namespace TerraIncognita.World
             {
                 ApplyTerrainBlendProperties(terrainProperties);
             }
+            ApplyCoastalCliffShaderProperties(terrainProperties);
 
             foreach (GameObject chunkObject in loadedChunks.Values)
             {
@@ -5580,7 +5709,7 @@ namespace TerraIncognita.World
             {
                 case ProceduralHexTerrain.Mountain: return 0.92f;
                 case ProceduralHexTerrain.Hills: return 0.75f;
-                case ProceduralHexTerrain.CoastalCliff: return 0.78f;
+                case ProceduralHexTerrain.CoastalCliff: return 0.12f;
                 case ProceduralHexTerrain.Plateau: return 0.45f;
                 case ProceduralHexTerrain.CanyonPass: return 0.35f;
                 default: return 0.25f;
@@ -6056,6 +6185,20 @@ namespace TerraIncognita.World
                 vertices.Add(a);
                 vertices.Add(b);
                 vertices.Add(c);
+                triangles.Add(start);
+                triangles.Add(start + 1);
+                triangles.Add(start + 2);
+            }
+
+            public void AddColoredFlatTriangle(Vector3 a, Vector3 b, Vector3 c, Color ca, Color cb, Color cc)
+            {
+                int start = vertices.Count;
+                vertices.Add(a);
+                vertices.Add(b);
+                vertices.Add(c);
+                colors.Add(ca);
+                colors.Add(cb);
+                colors.Add(cc);
                 triangles.Add(start);
                 triangles.Add(start + 1);
                 triangles.Add(start + 2);

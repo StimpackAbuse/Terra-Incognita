@@ -93,6 +93,7 @@ namespace TerraIncognita.World
         [Range(0f, 8f)] public float mountainRangeWarpStrength = 2.8f;
         [Range(0f, 0.6f)] public float mountainRangeBranchChance = 0.28f;
         [Range(0, 4)] public int mountainRangeCoastMargin = 1;
+        [Range(1, 5)] public int mountainRangeRiverMargin = 2;
         [Range(0.25f, 0.85f)] public float mountainRangeTileThreshold = 0.45f;
         [Range(0.15f, 0.6f)] public float mountainFoothillThreshold = 0.22f;
 
@@ -106,14 +107,8 @@ namespace TerraIncognita.World
         public bool ensureLandmassConnectivity = true;
         [Range(2, 40)] public int minRegionTilesForAutoPass = 6;
 
-        [Header("Coastal Cliffs")]
-        public bool enableCoastalCliffs = true;
-        [Range(0f, 1f)] public float coastalCliffCoverage = 0.36f;
-        [Range(2, 16)] public int coastalCliffNoiseCycles = 7;
-        [Range(0.15f, 1.6f)] public float coastalCliffHeight = 0.62f;
-        [Range(1.2f, 6f)] public float coastalCliffSteepness = 3.2f;
-        public bool excludeCliffsNearRiverMouths = true;
-        public bool excludeCliffsNearFords = true;
+        [Header("Coastal Generation & Cliffs")]
+        public CoastalGenerationSettings coastalSettings = new CoastalGenerationSettings();
 
         [Header("Polar Glaciers (Floating Ocean Icebergs)")]
         public bool enablePolarGlaciers = true;
@@ -166,7 +161,6 @@ namespace TerraIncognita.World
         [Range(1.2f, 4.5f)] public float mountainObstacleMinHeight = 2.25f;
         [Range(20f, 75f)] public float mountainObstacleSlope = 52f;
         [Range(0.2f, 0.9f)] public float mountainNavObstacleThreshold = 0.42f;
-        [Range(20f, 75f)] public float coastalCliffNavSlope = 48f;
         [Range(0.2f, 0.9f)] public float canyonPassNavThreshold = 0.32f;
         [Range(0.2f, 0.9f)] public float wetlandNavThreshold = 0.35f;
         public bool bakeFordNavArea = false;

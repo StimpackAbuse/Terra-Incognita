@@ -144,10 +144,12 @@ namespace TerraIncognita.World
                 return NotWalkableNavArea;
             }
 
-            // 6. Steep coastal cliff drops block shoreline traversal
-            if (enableCoastalCliffs &&
-                weights.CoastalCliff >= 0.35f &&
-                slopeDegrees >= coastalCliffNavSlope)
+            // 6. Steep coastal cliff drops block shoreline traversal while keeping flat headland tops walkable
+            CoastalGenerationSettings coastalCfg = GetCoastalSettings();
+            if (coastalCfg.enableCoastalCliffs &&
+                weights.CoastalCliff >= coastalCfg.cliffNavBlockThreshold &&
+                slopeDegrees >= coastalCfg.cliffNavBlockMinSlope &&
+                height <= walkableSeaLevel + coastalCfg.cliffNavFaceBandMaxHeight)
             {
                 return NotWalkableNavArea;
             }

@@ -88,6 +88,8 @@ namespace TerraIncognita.World
         private PeriodicTerrainNoise landformNoise;
         private PeriodicTerrainNoise cliffNoise;
         private PeriodicTerrainNoise glacierEdgeNoise;
+        private PeriodicTerrainNoise mountainWarpXNoise;
+        private PeriodicTerrainNoise mountainWarpZNoise;
 
         private float[,] mountainRangeMask;
         private float[,] canyonPassMask;
@@ -127,6 +129,8 @@ namespace TerraIncognita.World
             basinMask = null;
             wetlandMask = null;
             fordMask = null;
+            openOceanTiles = null;
+            cachedRiverMouthPositions.Clear();
 
             mountainRangeTileCount = 0;
             canyonPassTileCount = 0;
@@ -148,13 +152,24 @@ namespace TerraIncognita.World
                 0.5f);
             cliffNoise = CreateNoise(
                 noiseSeed ^ 0x3C71B925,
-                Mathf.Max(2, coastalCliffNoiseCycles),
+                Mathf.Max(2, GetCoastalSettings().cliffClusterNoiseCycles),
                 2,
                 0.5f);
             glacierEdgeNoise = CreateNoise(
                 noiseSeed ^ 0x6B43D1E7,
                 Mathf.Max(3, mapWidth / 8),
                 3,
+                0.5f);
+            int mountainWarpCycles = Mathf.Max(3, Mathf.RoundToInt(Mathf.Max(2, landformNoiseCycles) * 1.5f));
+            mountainWarpXNoise = CreateNoise(
+                noiseSeed ^ 0x2A91E4D3,
+                mountainWarpCycles,
+                2,
+                0.5f);
+            mountainWarpZNoise = CreateNoise(
+                noiseSeed ^ 0x7D42C819,
+                mountainWarpCycles,
+                2,
                 0.5f);
         }
 
@@ -169,11 +184,21 @@ namespace TerraIncognita.World
             wetlandMask = new float[mapWidth, mapHeight];
             fordMask = new float[mapWidth, mapHeight];
 
+            ClassifyOpenOceanTiles();
+
             if (enablePolarGlaciers)
                 GeneratePolarGlaciers(random);
 
             if (enablePlateausAndBasins)
                 GeneratePlateausAndBasins();
+
+            RefreshTileDataFromTerrainFeatures();
+        }
+
+        private void GenerateMountainRangeFeatures(System.Random random)
+        {
+            if (tiles == null || mountainRangeMask == null || canyonPassMask == null)
+                return;
 
             List<List<Vector2Int>> mountainSpines = enableMountainRanges
                 ? GenerateMountainRanges(random)
@@ -181,9 +206,6 @@ namespace TerraIncognita.World
 
             if (enableCanyonPasses)
                 GenerateCanyonsAndPasses(random, mountainSpines);
-
-            if (enableCoastalCliffs)
-                GenerateCoastalCliffs();
 
             RefreshTileDataFromTerrainFeatures();
         }
@@ -198,9 +220,6 @@ namespace TerraIncognita.World
 
             if (enableFordsAndShallows)
                 GenerateFordsAndShallows(random);
-
-            if (enableCoastalCliffs && (excludeCliffsNearRiverMouths || excludeCliffsNearFords))
-                ClearCliffsNearCrossings();
 
             RefreshTileDataFromTerrainFeatures();
         }
@@ -312,7 +331,9 @@ namespace TerraIncognita.World
                 return spines;
 
             int[,] distanceToWater = CalculateDistanceToWater(false);
+            int[,] distanceToRivers = CalculateDistanceToExistingRivers();
             int minMargin = Mathf.Max(0, mountainRangeCoastMargin);
+            int minRiverMargin = Mathf.Max(1, mountainRangeRiverMargin);
             var candidates = new List<Vector2Int>();
 
             for (int row = 2; row < mapHeight - 2; row++)
@@ -320,8 +341,14 @@ namespace TerraIncognita.World
                 for (int column = 0; column < mapWidth; column++)
                 {
                     HexTile tile = tiles[column, row];
-                    if (!tile.IsLand || tile.IsGlacier || distanceToWater[column, row] < minMargin)
+                    if (!tile.IsLand ||
+                        tile.IsGlacier ||
+                        tile.HasRiver ||
+                        distanceToWater[column, row] < minMargin ||
+                        distanceToRivers[column, row] < minRiverMargin)
+                    {
                         continue;
+                    }
 
                     candidates.Add(new Vector2Int(column, row));
                 }
@@ -361,13 +388,20 @@ namespace TerraIncognita.World
                     continue;
 
                 int targetLength = random.Next(minLen, maxLen + 1);
-                List<Vector2Int> spine = TraceMountainSpine(seedTile, targetLength, distanceToWater, minMargin, random);
+                List<Vector2Int> spine = TraceMountainSpine(
+                    seedTile,
+                    targetLength,
+                    distanceToWater,
+                    minMargin,
+                    distanceToRivers,
+                    minRiverMargin,
+                    random);
                 if (spine.Count < 3)
                     continue;
 
                 usedSeeds.Add(seedTile);
                 spines.Add(spine);
-                StampMountainSpine(spine);
+                StampMountainSpine(spine, distanceToRivers);
 
                 // Occasionally spawn a naturally curved spur/branch ridge off the main range
                 if (mountainRangeBranchChance > 0f &&
@@ -381,11 +415,13 @@ namespace TerraIncognita.World
                         branchLength,
                         distanceToWater,
                         minMargin,
+                        distanceToRivers,
+                        minRiverMargin,
                         random);
                     if (branch.Count >= 3)
                     {
                         spines.Add(branch);
-                        StampMountainSpine(branch);
+                        StampMountainSpine(branch, distanceToRivers);
                     }
                 }
             }
@@ -396,17 +432,38 @@ namespace TerraIncognita.World
                 for (int column = 0; column < mapWidth; column++)
                 {
                     HexTile tile = tiles[column, row];
-                    if (!tile.IsLand || tile.IsGlacier)
+                    if (!tile.IsLand || tile.IsGlacier || tile.HasRiver || distanceToRivers[column, row] == 0)
                         continue;
 
                     float mask = mountainRangeMask[column, row];
                     if (mask >= mountainRangeTileThreshold)
                     {
+                        if (coastalCliffMask != null && coastalCliffMask[column, row] > 0f)
+                        {
+                            coastalCliffMask[column, row] = 0f;
+                            coastalCliffTileCount = Mathf.Max(0, coastalCliffTileCount - 1);
+                        }
+
+                        if (wetlandMask[column, row] > 0f || tile.Feature == ProceduralHexFeature.Marsh)
+                        {
+                            wetlandMask[column, row] = 0f;
+                            wetlandTileCount = Mathf.Max(0, wetlandTileCount - 1);
+                        }
+
                         tile.Terrain = ProceduralHexTerrain.Mountain;
+                        tile.Feature = ProceduralHexFeature.None;
                         mountainRangeTileCount++;
                     }
                     else if (mask >= mountainFoothillThreshold && tile.Terrain != ProceduralHexTerrain.Mountain)
                     {
+                        if (wetlandMask[column, row] > 0f || tile.Feature == ProceduralHexFeature.Marsh)
+                        {
+                            wetlandMask[column, row] = 0f;
+                            if (tile.Feature == ProceduralHexFeature.Marsh)
+                                tile.Feature = ProceduralHexFeature.None;
+                            wetlandTileCount = Mathf.Max(0, wetlandTileCount - 1);
+                        }
+
                         tile.Terrain = ProceduralHexTerrain.Hills;
                     }
                 }
@@ -420,6 +477,8 @@ namespace TerraIncognita.World
             int targetLength,
             int[,] distanceToWater,
             int minMargin,
+            int[,] distanceToRivers,
+            int minRiverMargin,
             System.Random random)
         {
             var spine = new List<Vector2Int>(targetLength) { start };
@@ -456,8 +515,15 @@ namespace TerraIncognita.World
                         continue;
 
                     HexTile nTile = tiles[n.x, n.y];
-                    if (!nTile.IsLand || nTile.IsGlacier || distanceToWater[n.x, n.y] < minMargin)
+                    int riverDist = distanceToRivers[n.x, n.y];
+                    if (!nTile.IsLand ||
+                        nTile.IsGlacier ||
+                        nTile.HasRiver ||
+                        distanceToWater[n.x, n.y] < minMargin ||
+                        riverDist < minRiverMargin)
+                    {
                         continue;
+                    }
 
                     Vector3 nCenter = GetWrappedTileCenter(n, currentCenter);
                     Vector2 dir = new Vector2(nCenter.x - currentCenter.x, nCenter.z - currentCenter.z).normalized;
@@ -467,8 +533,9 @@ namespace TerraIncognita.World
 
                     float ridgeVal = ridgeNoise != null ? Noise01(ridgeNoise, nCenter.x, nCenter.z) : 0.5f;
                     float existingPenalty = mountainRangeMask[n.x, n.y] * 0.85f;
+                    float riverProximityPenalty = riverDist == minRiverMargin ? 0.45f : 0f;
                     float jitter = (float)(random.NextDouble() - 0.5) * (0.35f + 0.35f * curvature);
-                    float score = alignment * 0.68f + ridgeVal * 0.85f - existingPenalty + jitter;
+                    float score = alignment * 0.68f + ridgeVal * 0.85f - existingPenalty - riverProximityPenalty + jitter;
                     if (score > bestScore)
                     {
                         bestScore = score;
@@ -490,7 +557,7 @@ namespace TerraIncognita.World
             return spine;
         }
 
-        private void StampMountainSpine(List<Vector2Int> spine)
+        private void StampMountainSpine(List<Vector2Int> spine, int[,] distanceToRivers)
         {
             float widthTiles = Mathf.Max(0.75f, mountainRangeWidthInTiles);
             float radiusWorld = widthTiles * tileRadius * 1.75f;
@@ -514,7 +581,8 @@ namespace TerraIncognita.World
                     {
                         int c = ((spineTile.x + dc) % mapWidth + mapWidth) % mapWidth;
                         HexTile tile = tiles[c, r];
-                        if (!tile.IsLand || tile.IsGlacier)
+                        int riverDist = distanceToRivers[c, r];
+                        if (!tile.IsLand || tile.IsGlacier || tile.HasRiver || riverDist == 0)
                             continue;
 
                         Vector3 tileCenter = GetWrappedTileCenter(new Vector2Int(c, r), spineCenter);
@@ -526,6 +594,11 @@ namespace TerraIncognita.World
 
                         float t = 1f - dist / radiusWorld;
                         float ridgeShape = Mathf.Pow(Mathf.Clamp01(t), 1.35f) * spineStrength;
+                        if (riverDist == 1)
+                        {
+                            // Taper mountain slopes down along riverbanks so peaks never overhang rivers
+                            ridgeShape = Mathf.Min(ridgeShape * 0.3f, mountainRangeTileThreshold * 0.75f);
+                        }
                         if (ridgeShape > mountainRangeMask[c, r])
                             mountainRangeMask[c, r] = ridgeShape;
                     }
@@ -619,7 +692,7 @@ namespace TerraIncognita.World
         private void ApplyCanyonPassToTile(int column, int row, float weight)
         {
             HexTile tile = tiles[column, row];
-            if (!tile.IsLand || tile.IsGlacier)
+            if (!tile.IsLand || tile.IsGlacier || tile.HasRiver)
                 return;
 
             float clamped = Mathf.Clamp01(weight);
@@ -631,6 +704,19 @@ namespace TerraIncognita.World
 
             if (clamped >= 0.35f)
             {
+                if (coastalCliffMask != null && coastalCliffMask[column, row] > 0f)
+                {
+                    coastalCliffMask[column, row] = 0f;
+                    coastalCliffTileCount = Mathf.Max(0, coastalCliffTileCount - 1);
+                }
+
+                if (wetlandMask[column, row] > 0f || tile.Feature == ProceduralHexFeature.Marsh)
+                {
+                    wetlandMask[column, row] = 0f;
+                    wetlandTileCount = Mathf.Max(0, wetlandTileCount - 1);
+                }
+
+                tile.Feature = ProceduralHexFeature.None;
                 if (tile.Terrain != ProceduralHexTerrain.CanyonPass)
                 {
                     tile.Terrain = ProceduralHexTerrain.CanyonPass;
@@ -846,46 +932,6 @@ namespace TerraIncognita.World
             return true;
         }
 
-        private void GenerateCoastalCliffs()
-        {
-            if (cliffNoise == null || coastalCliffCoverage <= 0.001f)
-                return;
-
-            float threshold = 1f - Mathf.Clamp01(coastalCliffCoverage);
-            for (int row = 0; row < mapHeight; row++)
-            {
-                for (int column = 0; column < mapWidth; column++)
-                {
-                    HexTile tile = tiles[column, row];
-                    if (!tile.IsLand || tile.IsGlacier ||
-                        tile.Terrain == ProceduralHexTerrain.Mountain ||
-                        tile.Terrain == ProceduralHexTerrain.CanyonPass)
-                    {
-                        continue;
-                    }
-
-                    if (!HasAdjacentCoast(column, row))
-                        continue;
-
-                    Vector3 center = GetTileCenter(column, row, 0f);
-                    float value = Noise01(cliffNoise, center.x, center.z);
-                    if (value < threshold)
-                        continue;
-
-                    float strength = Mathf.SmoothStep(
-                        0f,
-                        1f,
-                        Mathf.InverseLerp(threshold, Mathf.Min(1f, threshold + 0.16f), value));
-                    coastalCliffMask[column, row] = strength;
-                    if (strength >= 0.45f)
-                    {
-                        tile.Terrain = ProceduralHexTerrain.CoastalCliff;
-                        coastalCliffTileCount++;
-                    }
-                }
-            }
-        }
-
         private void GenerateWetlandsAndMarshes(System.Random random)
         {
             if (wetlandDensity <= 0.001f)
@@ -1002,7 +1048,7 @@ namespace TerraIncognita.World
                         }
                     }
 
-                    if (adjacentLandCount == 0 || adjacentRiverMouth || (excludeCliffsNearFords && adjacentCliff))
+                    if (adjacentLandCount == 0 || adjacentRiverMouth || (GetCoastalSettings().excludeNearFords && adjacentCliff))
                         continue;
 
                     // Higher chance for natural shallow coves and narrow channel crossings
@@ -1013,58 +1059,6 @@ namespace TerraIncognita.World
                         tile.IsFord = true;
                         tile.Terrain = ProceduralHexTerrain.Shallows;
                         fordTileCount++;
-                    }
-                }
-            }
-        }
-
-        private void ClearCliffsNearCrossings()
-        {
-            for (int row = 0; row < mapHeight; row++)
-            {
-                for (int column = 0; column < mapWidth; column++)
-                {
-                    if (coastalCliffMask[column, row] <= 0f)
-                        continue;
-
-                    HexTile tile = tiles[column, row];
-                    bool shouldClear = false;
-                    if (excludeCliffsNearRiverMouths && tile.HasRiver)
-                        shouldClear = true;
-
-                    if (!shouldClear)
-                    {
-                        List<Vector2Int> neighbors = GetNeighbors(column, row);
-                        for (int i = 0; i < neighbors.Count; i++)
-                        {
-                            Vector2Int n = neighbors[i];
-                            HexTile nTile = tiles[n.x, n.y];
-                            if (excludeCliffsNearRiverMouths && nTile.HasRiver)
-                            {
-                                shouldClear = true;
-                                break;
-                            }
-                            if (excludeCliffsNearFords && (nTile.IsFord || fordMask[n.x, n.y] > 0.25f))
-                            {
-                                shouldClear = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (shouldClear)
-                    {
-                        coastalCliffMask[column, row] = 0f;
-                        if (tile.Terrain == ProceduralHexTerrain.CoastalCliff)
-                        {
-                            tile.Terrain = ClassifyTerrain(
-                                tile.IsLand,
-                                tile.Temperature,
-                                tile.Humidity,
-                                tile.Elevation,
-                                0.35f);
-                            coastalCliffTileCount = Mathf.Max(0, coastalCliffTileCount - 1);
-                        }
                     }
                 }
             }
@@ -1181,14 +1175,15 @@ namespace TerraIncognita.World
                 return new TerrainFeatureWeights(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f);
             }
 
-            // Smooth domain warp bends mountain ranges & passes into natural flowing curves
+            // Smooth periodic domain warp bends mountain ranges & passes into natural flowing curves
+            // without breaking horizontal world-wrap continuity at x = +-worldWidth/2.
             float mountainWarpX = 0f;
             float mountainWarpZ = 0f;
-            if (mountainRangeWarpStrength > 0.001f && landWarpXNoise != null && landWarpZNoise != null)
+            if (mountainRangeWarpStrength > 0.001f && mountainWarpXNoise != null && mountainWarpZNoise != null)
             {
-                mountainWarpX = (Noise01(landWarpXNoise, worldX * 1.35f, worldZ * 1.35f) - 0.5f) *
+                mountainWarpX = (Noise01(mountainWarpXNoise, worldX, worldZ) - 0.5f) *
                                 2f * mountainRangeWarpStrength;
-                mountainWarpZ = (Noise01(landWarpZNoise, worldX * 1.35f, worldZ * 1.35f) - 0.5f) *
+                mountainWarpZ = (Noise01(mountainWarpZNoise, worldX, worldZ) - 0.5f) *
                                 2f * mountainRangeWarpStrength;
             }
 
@@ -1202,7 +1197,8 @@ namespace TerraIncognita.World
                 out float plateau,
                 out float basin,
                 out float wetland,
-                out float ford);
+                out float ford,
+                out float river);
 
             float mountain;
             float pass;
@@ -1213,6 +1209,7 @@ namespace TerraIncognita.World
                     worldZ + mountainWarpZ,
                     out mountain,
                     out pass,
+                    out _,
                     out _,
                     out _,
                     out _,
@@ -1232,7 +1229,16 @@ namespace TerraIncognita.World
                     out _,
                     out _,
                     out _,
+                    out _,
                     out _);
+            }
+
+            // Prevent domain-warped mountain elevation from bleeding onto existing rivers
+            if (river > 0.001f)
+            {
+                float riverSuppression = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(river * 1.35f));
+                mountain *= riverSuppression;
+                pass *= riverSuppression;
             }
 
             return new TerrainFeatureWeights(
@@ -1256,7 +1262,8 @@ namespace TerraIncognita.World
             out float plateau,
             out float basin,
             out float wetland,
-            out float ford)
+            out float ford,
+            out float river)
         {
             float wrappedWorldX =
                 Mathf.Repeat(worldX + worldWidth * 0.5f, worldWidth) -
@@ -1269,6 +1276,9 @@ namespace TerraIncognita.World
             float influenceRadius = 1.65f * tileRadius;
 
             float totalWeight = 0f;
+            float landTotalWeight = 0f;
+            float openOceanWeight = 0f;
+            float lakeWaterWeight = 0f;
             float mountainSum = 0f;
             float passSum = 0f;
             float cliffSum = 0f;
@@ -1277,6 +1287,7 @@ namespace TerraIncognita.World
             float basinSum = 0f;
             float wetlandSum = 0f;
             float fordSum = 0f;
+            float riverSum = 0f;
 
             int rowMin = Mathf.Max(0, nearestRow - 1);
             int rowMax = Mathf.Min(mapHeight - 1, nearestRow + 1);
@@ -1304,12 +1315,25 @@ namespace TerraIncognita.World
                     totalWeight += weight;
                     mountainSum += mountainRangeMask[column, row] * weight;
                     passSum += canyonPassMask[column, row] * weight;
-                    cliffSum += coastalCliffMask[column, row] * weight;
+                    if (tiles != null && tiles[column, row].IsLand)
+                    {
+                        landTotalWeight += weight;
+                        cliffSum += coastalCliffMask[column, row] * weight;
+                    }
+                    else if (tiles != null)
+                    {
+                        if (openOceanTiles != null && openOceanTiles[column, row])
+                            openOceanWeight += weight;
+                        else
+                            lakeWaterWeight += weight;
+                    }
                     glacierSum += polarGlacierMask[column, row] * weight;
                     plateauSum += plateauMask[column, row] * weight;
                     basinSum += basinMask[column, row] * weight;
                     wetlandSum += wetlandMask[column, row] * weight;
                     fordSum += fordMask[column, row] * weight;
+                    if (tiles != null && tiles[column, row].HasRiver)
+                        riverSum += weight;
                 }
             }
 
@@ -1323,18 +1347,26 @@ namespace TerraIncognita.World
                 basin = 0f;
                 wetland = 0f;
                 ford = 0f;
+                river = 0f;
                 return;
             }
 
             float inv = 1f / totalWeight;
             mountain = mountainSum * inv;
             pass = passSum * inv;
-            cliff = cliffSum * inv;
+            // Normalize coastal cliff weight over land tiles so it stays at full strength right up to the shoreline
+            cliff = landTotalWeight > 0.0001f ? cliffSum / landTotalWeight : 0f;
+            if (lakeWaterWeight > 0.001f && lakeWaterWeight > openOceanWeight)
+            {
+                float lakeDominance = Mathf.Clamp01(lakeWaterWeight / (lakeWaterWeight + openOceanWeight + 0.001f));
+                cliff *= 1f - lakeDominance;
+            }
             glacier = glacierSum * inv;
             plateau = plateauSum * inv;
             basin = basinSum * inv;
             wetland = wetlandSum * inv;
             ford = fordSum * inv;
+            river = riverSum * inv;
         }
 
         public bool TryGetNearestTileCoords(Vector3 worldPosition, out int column, out int row)

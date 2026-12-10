@@ -44,6 +44,13 @@ Shader "TerraIncognita/PrototypeTerrain"
         _MountainRidgeStart ("Mountain Ridge Start", Range(0, 1)) = 0.74
         _HillRidgeStart ("Hill Ridge Start", Range(0, 1)) = 0.60
         _ShoreBlend ("Shore Blend", Range(0, 1)) = 0.9
+        _CoastalCliffBaseColor ("Coastal Cliff Base Color", Color) = (0.38, 0.31, 0.25, 1)
+        _CoastalCliffHighlightColor ("Coastal Cliff Highlight Color", Color) = (0.58, 0.50, 0.41, 1)
+        _CoastalCliffCreviceColor ("Coastal Cliff Crevice Color", Color) = (0.20, 0.16, 0.13, 1)
+        _CoastalCliffSlopeStart ("Coastal Cliff Slope Start", Range(0.02, 0.6)) = 0.14
+        _CoastalCliffSlopeEnd ("Coastal Cliff Slope End", Range(0.1, 0.85)) = 0.38
+        _CoastalCliffStrataScale ("Coastal Cliff Strata Scale", Float) = 6.5
+        _CoastalCliffWetHeight ("Coastal Cliff Wet Band Height", Range(0.02, 0.35)) = 0.12
         _CoastalSnowSuppression ("Coastal Snow Suppression", Range(0, 1)) = 0.85
         _SnowHeight ("Snow Elevation Start", Float) = 1.48
         _SnowHeightFade ("Snow Elevation Fade", Float) = 0.55
@@ -138,6 +145,13 @@ Shader "TerraIncognita/PrototypeTerrain"
                 half _MountainRidgeStart;
                 half _HillRidgeStart;
                 half _ShoreBlend;
+                half4 _CoastalCliffBaseColor;
+                half4 _CoastalCliffHighlightColor;
+                half4 _CoastalCliffCreviceColor;
+                half _CoastalCliffSlopeStart;
+                half _CoastalCliffSlopeEnd;
+                float _CoastalCliffStrataScale;
+                float _CoastalCliffWetHeight;
                 half _CoastalSnowSuppression;
                 float _SnowHeight;
                 float _SnowHeightFade;
@@ -400,10 +414,18 @@ Shader "TerraIncognita/PrototypeTerrain"
                         max(tempSnow, heightSnow * peakOrCoolMask) *
                         (1.0h - coastalSnowMask * _CoastalSnowSuppression * polarCoastFactor),
                         glacierMask));
+                    half coastalCliffMask = saturate(input.color.a);
+                    half coastalCliffSuppress = smoothstep(0.05h, 0.45h, coastalCliffMask);
+                    half coastalCliffFace = smoothstep(0.16h, 0.55h, coastalCliffMask) *
+                        smoothstep(
+                            _CoastalCliffSlopeStart,
+                            max(_CoastalCliffSlopeEnd, _CoastalCliffSlopeStart + 0.04h),
+                            saturate(slope * (1.0h + detailVariation * 1.5h)));
                     half slopeRock = smoothstep(
                         _SlopeStart,
                         max(_SlopeEnd, _SlopeStart + 0.02h),
-                        saturate(slope * (1.0h + boundaryNoise * 1.4h)));
+                        saturate(slope * (1.0h + boundaryNoise * 1.4h))) *
+                        (1.0h - coastalCliffSuppress);
                     half mountainWeight = saturate(max(
                         smoothstep(
                             _MountainRidgeStart - blendHalfWidth + boundaryNoise * 0.5h,
@@ -536,6 +558,28 @@ Shader "TerraIncognita/PrototypeTerrain"
                     albedo *= lerp(1.0h, 0.88h, wetness);
                     smoothness = lerp(smoothness, _WetSmoothness, wetness);
                     occlusion = lerp(1.0h, 0.82h, saturate((1.0h - detailNoise) * _OcclusionStrength));
+
+                    // Dedicated coastal cliff face shading (warm stratified rock, isolated from mountain rock)
+                    if (coastalCliffFace > 0.001h)
+                    {
+                        float cliffStrata = PeriodicNoise(
+                            float3(input.positionWS.x, 0.0, input.positionWS.z) +
+                            float3(0.0, 0.0, input.positionWS.y * _CoastalCliffStrataScale),
+                            max(1.2, 8.0 / max(_CoastalCliffStrataScale, 0.5)));
+                        float cliffFissure = PeriodicNoise(
+                            input.positionWS + float3(19.3, 0.0, -31.7),
+                            1.85);
+                        half fissureAO = smoothstep(0.22h, 0.72h, (half)cliffFissure);
+                        half strataBand = saturate((half)cliffStrata * 0.7h + (half)detailNoise * 0.3h);
+                        half3 cliffAlbedo = lerp(_CoastalCliffCreviceColor.rgb, _CoastalCliffBaseColor.rgb, lerp(0.32h, 1.0h, fissureAO));
+                        cliffAlbedo = lerp(cliffAlbedo, _CoastalCliffHighlightColor.rgb, smoothstep(0.45h, 0.88h, strataBand) * 0.65h);
+                        // Darkened wet rock band at the waterline
+                        half wetCliffBand = 1.0h - smoothstep(-0.02h, max(0.02h, (half)_CoastalCliffWetHeight), (half)input.positionWS.y);
+                        cliffAlbedo *= lerp(1.0h, 0.58h, wetCliffBand);
+                        albedo = lerp(albedo, cliffAlbedo, coastalCliffFace);
+                        smoothness = lerp(smoothness, lerp(0.16h, 0.52h, wetCliffBand), coastalCliffFace);
+                        occlusion = lerp(occlusion, lerp(0.62h, 1.0h, fissureAO), coastalCliffFace);
+                    }
 
                     if (_ContourStrength > 0.001h && _ContourInterval > 0.01)
                     {
