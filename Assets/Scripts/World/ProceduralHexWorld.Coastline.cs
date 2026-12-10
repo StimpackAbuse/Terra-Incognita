@@ -260,7 +260,7 @@ namespace TerraIncognita.World
                 if (dist >= outerRadius)
                     continue;
 
-                float mask = 1f - Mathf.SmoothStep(innerRadius, outerRadius, dist);
+                float mask = 1f - SmoothStep01(innerRadius, outerRadius, dist);
                 if (mask > best)
                     best = mask;
             }

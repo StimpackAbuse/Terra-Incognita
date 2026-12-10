@@ -432,8 +432,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.ProceduralHexWorld
   worldConfig: {fileID: 0}
   mapSize: 4
-  mapType: 3
-  seed: 1518396
+  mapType: 0
+  seed: 1681927
   playerCount: 6
   landDomainWarpStrength: 6.5
   coastDetailStrength: 0.16
@@ -516,7 +516,7 @@ MonoBehaviour:
   hexBoundaryFadeStart: 45
   hexBoundaryFadeEnd: 140
   riverbankWidthInTileRadii: 0.2
-  riverMaterial: {fileID: 2100000, guid: efcfbe176190a3c47b65c11434818006, type: 2}
+  riverMaterial: {fileID: 2100000, guid: 8cfb10db5c8740d4e9b4dd10ecf57e75, type: 2}
   riverDeepColor: {r: 0.08, g: 0.36, b: 0.58, a: 0.92}
   riverShallowColor: {r: 0.16, g: 0.54, b: 0.76, a: 0.78}
   riverHeadwaterHalfWidth: 0.0506
@@ -592,11 +592,15 @@ MonoBehaviour:
     excludeNearFords: 1
     fordExclusionRadiusTiles: 0.95
     excludeHighMountains: 1
-    cliffShelfHeight: 0.88
-    cliffMinRimHeight: 0.78
-    cliffDropSteepness: 7.5
+    cliffShelfHeight: 1.2
+    cliffMinRimHeight: 0.6
+    cliffDropSteepness: 9
     cliffFaceReliefStrength: 0.08
     cliffBaseWaterDepth: 0.26
+    adaptiveCliffTriangulation: 1
+    cliffMinRunWidthInGridSteps: 1.65
+    cliffContourSmoothingPasses: 2
+    cliffContourSmoothingStrength: 0.55
     cliffFaceSlopeStart: 0.1
     cliffFaceSlopeEnd: 0.3
     cliffRockBaseColor: {r: 0.38, g: 0.31, b: 0.25, a: 1}
@@ -620,6 +624,23 @@ MonoBehaviour:
     waterRippleScale: 2.6
     waterRippleStrength: 0.08
     waterSmoothness: 0.72
+    syncRiverWithOcean: 1
+    riverDeepColor: {r: 0.11, g: 0.36, b: 0.49, a: 0.96}
+    riverShallowColor: {r: 0.24, g: 0.55, b: 0.6, a: 0.88}
+    riverFoamColor: {r: 0.88, g: 0.94, b: 0.96, a: 0.55}
+    riverFlowSpeed: 0.85
+    riverRippleScale: 2.8
+    riverRippleStrength: 0.085
+    riverNormalStrength: 0.055
+    riverEdgeSoftness: 0.3
+    riverBankFoamWidth: 0.065
+    riverBankFoamStrength: 0.45
+    riverSmoothness: 0.72
+    riverOpacity: 0.94
+    riverSurfaceHeightOffset: 0.045
+    riverOceanSurfaceHeightOffset: 0.022
+    riverRenderQueue: 2990
+    riverMouthBlendDistanceInTileRadii: 1.15
     riverMouthFlareStart: 0.72
     riverMouthFlareMultiplier: 1.85
     riverMouthCarveDepth: 0.11
@@ -662,9 +683,9 @@ MonoBehaviour:
   generateTerrainColliders: 1
   navMeshRebuildDelay: 0.35
   overrideNavMeshBuildSettings: 1
-  navMeshAgentRadius: 0.15
+  navMeshAgentRadius: 0.05
   navMeshAgentHeight: 1.8
-  navMeshMaxWalkableSlope: 55
+  navMeshMaxWalkableSlope: 60
   navMeshMaxStepHeight: 0.85
   navMeshVoxelSize: 0.08
   walkableSeaLevel: 0

@@ -2233,6 +2233,11 @@ namespace TerraIncognita.World
             }
         }
 
+        private static float SmoothStep01(float edge0, float edge1, float value)
+        {
+            return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(edge0, edge1, value));
+        }
+
         private float EvaluateRawLandScore(float worldX, float worldZ, float threshold)
         {
             float nx = Mathf.Repeat(worldX + worldWidth * 0.5f, worldWidth) / worldWidth;
@@ -2333,10 +2338,12 @@ namespace TerraIncognita.World
             {
                 cliffBlend = Mathf.SmoothStep(0.05f, 0.65f, features.CoastalCliff);
                 float signedScoreDelta = score - threshold;
+                float minGridRun = (Mathf.Sqrt(3f) * tileRadius / Mathf.Max(2, renderSubdivisions)) *
+                                   Mathf.Max(0.8f, coastalCfg.cliffMinRunWidthInGridSteps);
                 float cliffRunWidth = Mathf.Clamp(
-                    tileRadius * 2.4f / Mathf.Max(2f, coastalCfg.cliffDropSteepness),
+                    Mathf.Max(tileRadius * 2.4f / Mathf.Max(2f, coastalCfg.cliffDropSteepness), minGridRun),
                     0.22f,
-                    1.15f);
+                    1.6f);
 
                 if (Mathf.Abs(signedScoreDelta) < 0.16f)
                 {
@@ -3776,12 +3783,19 @@ namespace TerraIncognita.World
                     float carvedHeight;
                     if (riverMouthMask > 0.01f && effectiveCarve > 0.01f)
                     {
-                        // Smoothly carve the estuary channel through the shoreline so terrain never blocks river mouths
+                        // Smoothly carve the estuary channel through the shoreline so terrain never blocks or clips river mouths
                         float mouthCarve = effectiveCarve * Mathf.Lerp(
                             riverbedCarveDepth,
                             coastalCfg.riverMouthCarveDepth,
                             riverMouthMask);
                         carvedHeight = sample.Height - mouthCarve;
+                        // Gently depress any thin coastal lip right along the estuary centerline below sea level
+                        if (riverMouthMask > 0.35f && effectiveCarve > 0.45f && carvedHeight > -0.02f && carvedHeight < 0.09f)
+                        {
+                            float lipFlatten = SmoothStep01(0.35f, 0.75f, riverMouthMask) *
+                                               SmoothStep01(0.45f, 0.85f, effectiveCarve);
+                            carvedHeight = Mathf.Lerp(carvedHeight, -0.03f, lipFlatten);
+                        }
                     }
                     else
                     {
@@ -3847,6 +3861,54 @@ namespace TerraIncognita.World
                 }
             }
 
+            CoastalGenerationSettings meshCoastalCfg = GetCoastalSettings();
+            int cliffSmoothPasses = Mathf.Clamp(meshCoastalCfg.cliffContourSmoothingPasses, 0, 5);
+            float cliffSmoothStrength = Mathf.Clamp01(meshCoastalCfg.cliffContourSmoothingStrength);
+            if (meshCoastalCfg.enableCoastalCliffs && cliffSmoothPasses > 0 && cliffSmoothStrength > 0.001f)
+            {
+                var smoothedHeights = new float[vertexCount];
+                for (int pass = 0; pass < cliffSmoothPasses; pass++)
+                {
+                    Array.Copy(heights, smoothedHeights, vertexCount);
+                    for (int row = 1; row < rows - 1; row++)
+                    {
+                        int rowOffset = row * columns;
+                        int prevRow = (row - 1) * columns;
+                        int nextRow = (row + 1) * columns;
+                        for (int column = 0; column < segmentsX; column++)
+                        {
+                            int idx = rowOffset + column;
+                            float cliffMask = colors[idx].a;
+                            if (cliffMask <= 0.05f)
+                                continue;
+
+                            int leftCol = column == 0 ? segmentsX - 1 : column - 1;
+                            int rightCol = column + 1 == segmentsX ? 0 : column + 1;
+
+                            float avg = (
+                                heights[idx] * 4f +
+                                (heights[rowOffset + leftCol] + heights[rowOffset + rightCol] +
+                                 heights[prevRow + column] + heights[nextRow + column]) * 2f +
+                                heights[prevRow + leftCol] + heights[prevRow + rightCol] +
+                                heights[nextRow + leftCol] + heights[nextRow + rightCol]) * (1f / 16f);
+
+                            float blend = cliffSmoothStrength * SmoothStep01(0.05f, 0.45f, cliffMask);
+                            smoothedHeights[idx] = Mathf.Lerp(heights[idx], avg, blend);
+                        }
+                        smoothedHeights[rowOffset + segmentsX] = smoothedHeights[rowOffset];
+                    }
+
+                    Array.Copy(smoothedHeights, heights, vertexCount);
+                }
+
+                for (int i = 0; i < vertexCount; i++)
+                {
+                    Vector3 v = vertices[i];
+                    v.y = heights[i];
+                    vertices[i] = v;
+                }
+            }
+
             for (int row = 0; row < rows; row++)
             {
                 int rowOffset = row * columns;
@@ -3869,6 +3931,7 @@ namespace TerraIncognita.World
 
             var triangles = new int[segmentsX * segmentsZ * 6];
             int triangleIndex = 0;
+            bool useAdaptiveDiag = meshCoastalCfg.adaptiveCliffTriangulation;
             for (int row = 0; row < segmentsZ; row++)
             {
                 for (int column = 0; column < segmentsX; column++)
@@ -3877,12 +3940,31 @@ namespace TerraIncognita.World
                     int bottomRight = bottomLeft + 1;
                     int topLeft = bottomLeft + columns;
                     int topRight = topLeft + 1;
-                    triangles[triangleIndex++] = bottomLeft;
-                    triangles[triangleIndex++] = topLeft;
-                    triangles[triangleIndex++] = bottomRight;
-                    triangles[triangleIndex++] = bottomRight;
-                    triangles[triangleIndex++] = topLeft;
-                    triangles[triangleIndex++] = topRight;
+
+                    // Orient each quad's split diagonal along the local elevation contour (smaller
+                    // height difference) so diagonal coastal cliffs and ridges never sawtooth.
+                    bool splitBlToTr = useAdaptiveDiag &&
+                        Mathf.Abs(heights[bottomLeft] - heights[topRight]) <
+                        Mathf.Abs(heights[topLeft] - heights[bottomRight]);
+
+                    if (splitBlToTr)
+                    {
+                        triangles[triangleIndex++] = bottomLeft;
+                        triangles[triangleIndex++] = topLeft;
+                        triangles[triangleIndex++] = topRight;
+                        triangles[triangleIndex++] = bottomLeft;
+                        triangles[triangleIndex++] = topRight;
+                        triangles[triangleIndex++] = bottomRight;
+                    }
+                    else
+                    {
+                        triangles[triangleIndex++] = bottomLeft;
+                        triangles[triangleIndex++] = topLeft;
+                        triangles[triangleIndex++] = bottomRight;
+                        triangles[triangleIndex++] = bottomRight;
+                        triangles[triangleIndex++] = topLeft;
+                        triangles[triangleIndex++] = topRight;
+                    }
                 }
             }
 
@@ -4223,8 +4305,11 @@ namespace TerraIncognita.World
 
         private Material CreateRiverMaterial()
         {
+            CoastalGenerationSettings cfg = GetCoastalSettings();
             Material material;
-            if (riverMaterial != null)
+            if (riverMaterial != null &&
+                riverMaterial.shader != null &&
+                riverMaterial.shader.name == "TerraIncognita/RiverWater")
             {
                 material = new Material(riverMaterial);
             }
@@ -4232,15 +4317,67 @@ namespace TerraIncognita.World
             {
                 Shader shader = Shader.Find("TerraIncognita/RiverWater");
                 if (shader == null)
-                    return CreateMaterial("Rivers", riverDeepColor);
+                    return CreateMaterial("Rivers", cfg.riverDeepColor);
                 material = new Material(shader);
             }
 
+            // Guard against zero-initialized serialized fields when upgrading an existing open scene
+            bool hasValidRiverDeep = (cfg.riverDeepColor.r + cfg.riverDeepColor.g + cfg.riverDeepColor.b) > 0.001f;
+            bool hasValidRiverShallow = (cfg.riverShallowColor.r + cfg.riverShallowColor.g + cfg.riverShallowColor.b) > 0.001f;
+            bool hasValidRiverFoam = (cfg.riverFoamColor.r + cfg.riverFoamColor.g + cfg.riverFoamColor.b) > 0.001f;
+            Color safeRiverDeep = hasValidRiverDeep ? cfg.riverDeepColor : new Color(0.11f, 0.36f, 0.49f, 0.96f);
+            Color safeRiverShallow = hasValidRiverShallow ? cfg.riverShallowColor : new Color(0.24f, 0.55f, 0.60f, 0.88f);
+            Color safeRiverFoam = hasValidRiverFoam ? cfg.riverFoamColor : new Color(0.88f, 0.94f, 0.96f, 0.55f);
+            float safeOpacity = cfg.riverOpacity > 0.01f ? Mathf.Clamp(cfg.riverOpacity, 0.25f, 1f) : 0.94f;
+            float safeEdgeSoftness = cfg.riverEdgeSoftness > 0.01f ? Mathf.Clamp(cfg.riverEdgeSoftness, 0.05f, 0.5f) : 0.30f;
+            float safeRippleScale = cfg.riverRippleScale > 0.05f ? cfg.riverRippleScale : 2.8f;
+            float safeFlowSpeed = cfg.riverFlowSpeed > 0.001f ? cfg.riverFlowSpeed : riverFlowSpeed;
+            float safeRippleStrength = cfg.riverRippleStrength > 0.001f ? cfg.riverRippleStrength : 0.085f;
+            float safeNormalStrength = cfg.riverNormalStrength > 0.001f ? cfg.riverNormalStrength : 0.055f;
+            float safeFoamWidth = cfg.riverBankFoamWidth > 0.001f ? cfg.riverBankFoamWidth : 0.065f;
+            float safeFoamStrength = cfg.riverBankFoamStrength > 0.001f ? cfg.riverBankFoamStrength : 0.45f;
+            float safeFoamAlpha = safeRiverFoam.a > 0.01f ? safeRiverFoam.a : 0.55f;
+            bool syncWithOcean = cfg.syncRiverWithOcean || (!hasValidRiverDeep && !hasValidRiverShallow);
+
+            Color deep = syncWithOcean
+                ? new Color(
+                    Mathf.Lerp(cfg.midOceanColor.r, safeRiverDeep.r, 0.35f),
+                    Mathf.Lerp(cfg.midOceanColor.g, safeRiverDeep.g, 0.35f),
+                    Mathf.Lerp(cfg.midOceanColor.b, safeRiverDeep.b, 0.35f),
+                    safeOpacity)
+                : new Color(safeRiverDeep.r, safeRiverDeep.g, safeRiverDeep.b, safeOpacity);
+            Color shallow = syncWithOcean
+                ? new Color(
+                    Mathf.Lerp(cfg.shallowWaterColor.r, safeRiverShallow.r, 0.35f),
+                    Mathf.Lerp(cfg.shallowWaterColor.g, safeRiverShallow.g, 0.35f),
+                    Mathf.Lerp(cfg.shallowWaterColor.b, safeRiverShallow.b, 0.35f),
+                    safeOpacity * 0.92f)
+                : new Color(safeRiverShallow.r, safeRiverShallow.g, safeRiverShallow.b, safeOpacity * 0.92f);
+            Color foam = syncWithOcean
+                ? new Color(cfg.shorelineFoamColor.r, cfg.shorelineFoamColor.g, cfg.shorelineFoamColor.b, safeFoamAlpha)
+                : new Color(safeRiverFoam.r, safeRiverFoam.g, safeRiverFoam.b, safeFoamAlpha);
+            float smoothness = syncWithOcean
+                ? cfg.waterSmoothness
+                : (cfg.riverSmoothness > 0.01f ? cfg.riverSmoothness : cfg.waterSmoothness);
+
             material.name = "Generated River Water";
             material.hideFlags = HideFlags.DontSave;
-            material.SetColor("_DeepColor", riverDeepColor);
-            material.SetColor("_ShallowColor", riverShallowColor);
-            material.SetFloat("_FlowSpeed", riverFlowSpeed);
+            material.renderQueue = cfg.riverRenderQueue >= 2450 ? Mathf.Clamp(cfg.riverRenderQueue, 2450, 3500) : 2990;
+            material.SetColor("_DeepColor", deep);
+            material.SetColor("_ShallowColor", shallow);
+            material.SetColor("_MouthColor", cfg.shallowWaterColor);
+            material.SetColor("_FoamColor", foam);
+            material.SetFloat("_FlowSpeed", safeFlowSpeed);
+            material.SetFloat("_RippleScale", safeRippleScale);
+            material.SetFloat("_RippleStrength", safeRippleStrength);
+            material.SetFloat("_NormalStrength", safeNormalStrength);
+            material.SetFloat("_EdgeSoftness", safeEdgeSoftness);
+            material.SetFloat("_FoamWidth", safeFoamWidth);
+            material.SetFloat("_FoamStrength", safeFoamStrength);
+            material.SetFloat("_Smoothness", smoothness);
+            material.SetFloat("_WaveSpeed", cfg.foamWaveSpeed);
+            material.SetFloat("_OceanRippleScale", cfg.waterRippleScale);
+            material.SetFloat("_WorldWidth", worldWidth);
             generatedMaterials.Add(material);
             return material;
         }
@@ -4395,7 +4532,7 @@ namespace TerraIncognita.World
                         float flareStart = Mathf.Clamp(coastalCfg.riverMouthFlareStart, 0.5f, 0.95f);
                         if (reachesWater && t > flareStart)
                         {
-                            float estuary = Mathf.SmoothStep(flareStart, 1f, t);
+                            float estuary = SmoothStep01(flareStart, 1f, t);
                             float targetMouthScale = Mathf.Max(riverMouthWidthScale, coastalCfg.riverMouthFlareMultiplier);
                             baseWidth *= Mathf.Lerp(1f, targetMouthScale, estuary * estuary);
                         }
@@ -4406,9 +4543,15 @@ namespace TerraIncognita.World
                     }
 
                     float fadeStartDistance = -1f;
+                    float mouthBlendStartDistance = -1f;
+                    float mouthBlendEndDistance = -1f;
                     if (reachesWater)
                     {
+                        CoastalGenerationSettings coastalCfg = GetCoastalSettings();
                         fadeStartDistance = shorelineDistance;
+                        float blendUpstream = Mathf.Max(0.2f, coastalCfg.riverMouthBlendDistanceInTileRadii) * tileRadius;
+                        mouthBlendStartDistance = Mathf.Max(0f, shorelineDistance - blendUpstream);
+                        mouthBlendEndDistance = Mathf.Min(totalLength, shorelineDistance + tileRadius * 0.25f);
                     }
                     else if (joinsMainstem)
                     {
@@ -4419,7 +4562,9 @@ namespace TerraIncognita.World
                         riverPoints,
                         halfWidths,
                         fadeStartDistance,
-                        GetRiverSurfaceHeightAt);
+                        GetRiverSurfaceHeightAt,
+                        mouthBlendStartDistance,
+                        mouthBlendEndDistance);
                     if (curvedRiverSegments != null)
                     {
                         for (int i = 0; i < riverPoints.Count - 1; i++)
@@ -5231,15 +5376,23 @@ namespace TerraIncognita.World
 
         private float GetRiverSurfaceHeightAt(float worldX, float worldZ)
         {
+            CoastalGenerationSettings cfg = GetCoastalSettings();
+            float landOffset = Mathf.Max(
+                riverLandSurfaceOffset,
+                cfg.riverSurfaceHeightOffset > 0.001f ? cfg.riverSurfaceHeightOffset : 0.045f);
+            float waterOffset = Mathf.Max(
+                riverWaterSurfaceOffset,
+                cfg.riverOceanSurfaceHeightOffset > 0.001f ? cfg.riverOceanSurfaceHeightOffset : 0.022f);
+
             float surfaceHeight = Mathf.Max(
                 GetSurfaceHeight(worldX, worldZ),
                 SampleTerrainMeshHeight(worldX, worldZ));
             if (surfaceHeight <= 0f)
-                return riverWaterSurfaceOffset;
+                return waterOffset;
 
-            float landBlend = Mathf.SmoothStep(0f, 0.08f, surfaceHeight);
-            float offset = Mathf.Lerp(riverWaterSurfaceOffset, riverLandSurfaceOffset, landBlend);
-            return Mathf.Max(riverWaterSurfaceOffset, surfaceHeight + offset);
+            float landBlend = SmoothStep01(0f, 0.08f, surfaceHeight);
+            float offset = Mathf.Lerp(waterOffset, landOffset, landBlend);
+            return Mathf.Max(waterOffset, surfaceHeight + offset);
         }
 
         private Vector3 GetRiverSurfacePoint(Vector3 point)
@@ -6229,7 +6382,9 @@ namespace TerraIncognita.World
                 IList<Vector3> points,
                 IList<float> halfWidths,
                 float fadeStartDistance = -1f,
-                Func<float, float, float> getMinimumHeight = null)
+                Func<float, float, float> getMinimumHeight = null,
+                float mouthBlendStartDistance = -1f,
+                float mouthBlendEndDistance = -1f)
             {
                 if (points.Count < 2 || halfWidths == null || halfWidths.Count != points.Count)
                     return;
@@ -6239,8 +6394,10 @@ namespace TerraIncognita.World
                     totalLength += Vector3.Distance(points[i - 1], points[i]);
 
                 var leftVerts = new Vector3[points.Count];
+                var centerVerts = new Vector3[points.Count];
                 var rightVerts = new Vector3[points.Count];
                 var alphas = new float[points.Count];
+                var mouthBlends = new float[points.Count];
                 var lengths = new float[points.Count];
                 float cumulativeLength = 0f;
                 for (int i = 0; i < points.Count; i++)
@@ -6262,19 +6419,25 @@ namespace TerraIncognita.World
                     }
 
                     alphas[i] = fadeStartDistance >= 0f && totalLength > fadeStartDistance + 0.0001f
-                        ? 1f - Mathf.SmoothStep(fadeStartDistance, totalLength, cumulativeLength)
+                        ? 1f - SmoothStep01(fadeStartDistance, totalLength, cumulativeLength)
                         : 1f;
+                    mouthBlends[i] = mouthBlendStartDistance >= 0f && mouthBlendEndDistance > mouthBlendStartDistance + 0.0001f
+                        ? SmoothStep01(mouthBlendStartDistance, mouthBlendEndDistance, cumulativeLength)
+                        : 0f;
                     Vector3 side = Vector3.Cross(direction.normalized, Vector3.up) *
                                    halfWidths[i];
                     Vector3 left = points[i] - side;
+                    Vector3 center = points[i];
                     Vector3 right = points[i] + side;
                     if (getMinimumHeight != null)
                     {
                         left.y = Mathf.Max(left.y, getMinimumHeight(left.x, left.z));
+                        center.y = Mathf.Max(center.y, getMinimumHeight(center.x, center.z));
                         right.y = Mathf.Max(right.y, getMinimumHeight(right.x, right.z));
                     }
 
                     leftVerts[i] = left;
+                    centerVerts[i] = center;
                     rightVerts[i] = right;
                 }
 
@@ -6290,6 +6453,14 @@ namespace TerraIncognita.World
                             leftVerts[i + 1].y += leftDeficit;
                         }
 
+                        Vector3 midCenter = (centerVerts[i] + centerVerts[i + 1]) * 0.5f;
+                        float centerDeficit = getMinimumHeight(midCenter.x, midCenter.z) - midCenter.y;
+                        if (centerDeficit > 0f)
+                        {
+                            centerVerts[i].y += centerDeficit;
+                            centerVerts[i + 1].y += centerDeficit;
+                        }
+
                         Vector3 midRight = (rightVerts[i] + rightVerts[i + 1]) * 0.5f;
                         float rightDeficit = getMinimumHeight(midRight.x, midRight.z) - midRight.y;
                         if (rightDeficit > 0f)
@@ -6297,39 +6468,41 @@ namespace TerraIncognita.World
                             rightVerts[i].y += rightDeficit;
                             rightVerts[i + 1].y += rightDeficit;
                         }
-
-                        Vector3 midCenter = (leftVerts[i] + rightVerts[i] + leftVerts[i + 1] + rightVerts[i + 1]) * 0.25f;
-                        float centerDeficit = getMinimumHeight(midCenter.x, midCenter.z) - midCenter.y;
-                        if (centerDeficit > 0f)
-                        {
-                            leftVerts[i].y += centerDeficit;
-                            rightVerts[i].y += centerDeficit;
-                            leftVerts[i + 1].y += centerDeficit;
-                            rightVerts[i + 1].y += centerDeficit;
-                        }
                     }
                 }
 
                 int firstVertex = vertices.Count;
                 for (int i = 0; i < points.Count; i++)
                 {
+                    Color c = new Color(mouthBlends[i], 1f, 1f, alphas[i]);
                     vertices.Add(leftVerts[i]);
+                    vertices.Add(centerVerts[i]);
                     vertices.Add(rightVerts[i]);
-                    colors.Add(new Color(1f, 1f, 1f, alphas[i]));
-                    colors.Add(new Color(1f, 1f, 1f, alphas[i]));
+                    colors.Add(c);
+                    colors.Add(c);
+                    colors.Add(c);
                     uvs.Add(new Vector2(0f, lengths[i]));
+                    uvs.Add(new Vector2(0.5f, lengths[i]));
                     uvs.Add(new Vector2(1f, lengths[i]));
                 }
 
                 for (int i = 0; i < points.Count - 1; i++)
                 {
-                    int first = firstVertex + i * 2;
+                    int first = firstVertex + i * 3;
+                    // Left half quad
                     triangles.Add(first);
                     triangles.Add(first + 1);
-                    triangles.Add(first + 2);
-                    triangles.Add(first + 2);
-                    triangles.Add(first + 1);
                     triangles.Add(first + 3);
+                    triangles.Add(first + 3);
+                    triangles.Add(first + 1);
+                    triangles.Add(first + 4);
+                    // Right half quad
+                    triangles.Add(first + 1);
+                    triangles.Add(first + 2);
+                    triangles.Add(first + 4);
+                    triangles.Add(first + 4);
+                    triangles.Add(first + 2);
+                    triangles.Add(first + 5);
                 }
             }
 

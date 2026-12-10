@@ -75,6 +75,19 @@ namespace TerraIncognita.World
         [Tooltip("How deeply the seabed drops right below the cliff base (y < 0) so the cliff plunges cleanly into water.")]
         [Range(0.1f, 0.6f)] public float cliffBaseWaterDepth = 0.26f;
 
+        [Header("Coastal Cliff Contour Smoothing")]
+        [Tooltip("Automatically orient terrain quad diagonals along the local elevation contour to eliminate diagonal sawtooth/stair-step edges.")]
+        public bool adaptiveCliffTriangulation = true;
+
+        [Tooltip("Minimum horizontal width of the cliff drop in terrain mesh grid steps so diagonal cliff edges curve smoothly without grid aliasing.")]
+        [Range(0.8f, 3.5f)] public float cliffMinRunWidthInGridSteps = 1.65f;
+
+        [Tooltip("Number of Gaussian smoothing passes applied along coastal cliff bands to round out sub-cell stepping while preserving the height drop.")]
+        [Range(0, 5)] public int cliffContourSmoothingPasses = 2;
+
+        [Tooltip("Blend strength per smoothing pass along coastal cliff bands.")]
+        [Range(0f, 1f)] public float cliffContourSmoothingStrength = 0.55f;
+
         [Header("Coastal Cliff Face Shading (Separate from Mountains)")]
         [Tooltip("Terrain slope (1 - normal.y) where coastal cliff rock shading begins on cliff faces.")]
         [Range(0.05f, 0.6f)] public float cliffFaceSlopeStart = 0.10f;
@@ -145,6 +158,58 @@ namespace TerraIncognita.World
 
         [Tooltip("Specular smoothness of the ocean water surface.")]
         [Range(0f, 1f)] public float waterSmoothness = 0.72f;
+
+        [Header("River Water & Ocean Continuity")]
+        [Tooltip("Automatically harmonize river mouth, foam, and smoothness with the coastal ocean settings so rivers and ocean read as one water system.")]
+        public bool syncRiverWithOcean = true;
+
+        [Tooltip("Deep mid-channel river water color (used directly when Sync River With Ocean is off, or blended with ocean mid-tone when on).")]
+        public Color riverDeepColor = new Color(0.11f, 0.36f, 0.49f, 0.96f);
+
+        [Tooltip("Shallow riverbank water color.")]
+        public Color riverShallowColor = new Color(0.24f, 0.55f, 0.60f, 0.88f);
+
+        [Tooltip("Riverbank edge foam tint.")]
+        public Color riverFoamColor = new Color(0.88f, 0.94f, 0.96f, 0.55f);
+
+        [Tooltip("Downstream animation speed of river current ripples.")]
+        [Range(0f, 3f)] public float riverFlowSpeed = 0.85f;
+
+        [Tooltip("Scale of flowing river current ripples.")]
+        [Range(0.5f, 12f)] public float riverRippleScale = 2.8f;
+
+        [Tooltip("Visual strength of river surface ripples.")]
+        [Range(0f, 0.3f)] public float riverRippleStrength = 0.085f;
+
+        [Tooltip("Normal perturbation strength for river water specular highlights.")]
+        [Range(0f, 0.2f)] public float riverNormalStrength = 0.055f;
+
+        [Tooltip("Softness of the transparent riverbank alpha feathering.")]
+        [Range(0.05f, 0.5f)] public float riverEdgeSoftness = 0.30f;
+
+        [Tooltip("Width of subtle shoreline foam along riverbanks.")]
+        [Range(0f, 0.35f)] public float riverBankFoamWidth = 0.065f;
+
+        [Tooltip("Intensity of riverbank foam (automatically fades out at the river mouth).")]
+        [Range(0f, 1f)] public float riverBankFoamStrength = 0.45f;
+
+        [Tooltip("Specular smoothness of river water (matched to ocean smoothness when synced).")]
+        [Range(0f, 1f)] public float riverSmoothness = 0.72f;
+
+        [Tooltip("Master opacity for river water (prevents transparent/invisible rivers and lets you tune translucency).")]
+        [Range(0.25f, 1f)] public float riverOpacity = 0.94f;
+
+        [Tooltip("Height offset lifting river water above the land terrain mesh to prevent terrain clipping/occlusion.")]
+        [Range(0.01f, 0.25f)] public float riverSurfaceHeightOffset = 0.045f;
+
+        [Tooltip("Height offset lifting the river mouth above sea level (y = 0) so it blends cleanly over the ocean surface.")]
+        [Range(0.005f, 0.15f)] public float riverOceanSurfaceHeightOffset = 0.022f;
+
+        [Tooltip("Render queue for the river water material (default 2990 = Transparent-10, above opaque terrain/ocean and below hex grid).")]
+        [Range(2450, 3500)] public int riverRenderQueue = 2990;
+
+        [Tooltip("Distance upstream from the shoreline (in tile radii) where river water begins blending into coastal shallow ocean color and ripples.")]
+        [Range(0.2f, 2.5f)] public float riverMouthBlendDistanceInTileRadii = 1.15f;
 
         [Header("River Mouth Estuary Transition")]
         [Tooltip("Normalized river length position where smooth estuary mouth widening begins.")]

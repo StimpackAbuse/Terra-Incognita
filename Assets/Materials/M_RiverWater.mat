@@ -26,14 +26,21 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _EdgeSoftness: 0.28
+    - _EdgeSoftness: 0.3
     - _FlowSpeed: 0.85
-    - _FoamWidth: 0.06
-    - _RippleScale: 3.2
-    - _RippleStrength: 0.14
+    - _FoamStrength: 0.45
+    - _FoamWidth: 0.065
+    - _NormalStrength: 0.055
+    - _OceanRippleScale: 2.6
+    - _RippleScale: 2.8
+    - _RippleStrength: 0.085
+    - _Smoothness: 0.72
+    - _WaveSpeed: 0.85
+    - _WorldWidth: 1024
     m_Colors:
-    - _DeepColor: {r: 0.08, g: 0.36, b: 0.58, a: 0.92}
-    - _FoamColor: {r: 0.72, g: 0.88, b: 0.96, a: 0.25}
-    - _ShallowColor: {r: 0.16, g: 0.54, b: 0.76, a: 0.78}
+    - _DeepColor: {r: 0.11, g: 0.36, b: 0.49, a: 0.96}
+    - _FoamColor: {r: 0.88, g: 0.94, b: 0.96, a: 0.55}
+    - _MouthColor: {r: 0.27, g: 0.58, b: 0.62, a: 1}
+    - _ShallowColor: {r: 0.24, g: 0.55, b: 0.6, a: 0.88}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
