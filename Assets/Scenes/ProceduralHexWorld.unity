@@ -433,7 +433,7 @@ MonoBehaviour:
   worldConfig: {fileID: 0}
   mapSize: 4
   mapType: 0
-  seed: 1681927
+  seed: 2141628
   playerCount: 6
   landDomainWarpStrength: 6.5
   coastDetailStrength: 0.16
@@ -610,20 +610,42 @@ MonoBehaviour:
     cliffWetBandHeight: 0.12
     useCoastalOceanShader: 1
     oceanMeshSubdivisions: 3
+    waterDepthSourceMode: 0
+    useSceneColorRefraction: 1
+    coastalShelfDepth: 0.16
+    deepOceanSeabedDepth: 0.55
     deepOceanColor: {r: 0.07, g: 0.24, b: 0.38, a: 1}
     midOceanColor: {r: 0.13, g: 0.38, b: 0.5, a: 1}
     shallowWaterColor: {r: 0.27, g: 0.58, b: 0.62, a: 1}
     lakeWaterColor: {r: 0.15, g: 0.44, b: 0.56, a: 1}
+    waterFresnelColor: {r: 0.45, g: 0.7, b: 0.86, a: 1}
     shorelineFoamColor: {r: 0.88, g: 0.94, b: 0.96, a: 0.85}
     shallowWaterDepth: 0.16
+    midWaterDepth: 0.3
     deepWaterDepth: 0.28
+    waterAbsorptionStrength: 2.6
+    shallowSeabedVisibility: 0.88
+    waterMinOpacity: 0.04
+    waterMaxOpacity: 0.97
+    waterDepthNoiseStrength: 0.08
+    waterRefractionStrength: 0.014
+    waterCausticsStrength: 0.16
+    waterCausticsScale: 4.2
+    waterCausticsSpeed: 0.65
     shorelineFoamWidth: 0.16
+    shorelineFoamSoftness: 0.45
     cliffFoamBoost: 0.45
     foamWaveSpeed: 0.85
     foamNoiseScale: 3.2
     waterRippleScale: 2.6
     waterRippleStrength: 0.08
+    waterNormalStrength: 0.24
+    waterWaveChoppiness: 0.72
+    waterSpecularSparkle: 0.42
     waterSmoothness: 0.72
+    waterFresnelPower: 4.2
+    waterFresnelStrength: 0.34
+    oceanRenderQueue: 2980
     syncRiverWithOcean: 1
     riverDeepColor: {r: 0.11, g: 0.36, b: 0.49, a: 0.96}
     riverShallowColor: {r: 0.24, g: 0.55, b: 0.6, a: 0.88}
@@ -637,6 +659,8 @@ MonoBehaviour:
     riverBankFoamStrength: 0.45
     riverSmoothness: 0.72
     riverOpacity: 0.94
+    riverBedVisibility: 0.42
+    riverRefractionStrength: 0.01
     riverSurfaceHeightOffset: 0.045
     riverOceanSurfaceHeightOffset: 0.022
     riverRenderQueue: 2990
@@ -649,6 +673,68 @@ MonoBehaviour:
     cliffNavBlockThreshold: 0.3
     cliffNavBlockMinSlope: 36
     cliffNavFaceBandMaxHeight: 1.85
+  forestConfig: {fileID: 11400000, guid: 5e1a9f63d28c4e75b3f8c2a6d4e10b4a, type: 2}
+  forestSettings:
+    enableForestVegetation: 1
+    showPlaceholderForestMarkers: 0
+    scatterSeedOffset: 48271
+    rainforestPrefabFolder: Assets/Models/Tree/Prefabs/Rainforest
+    dryBiomePrefabFolder: Assets/Models/Tree/Prefabs/Dry
+    coldBiomePrefabFolder: Assets/Models/Tree/Prefabs/Cold
+    temperatePrefabFolder: Assets/Models/Tree/Prefabs/Temperate
+    rainforestTreePrefabs: []
+    dryBiomeTreePrefabs: []
+    coldBiomeTreePrefabs: []
+    temperateTreePrefabs: []
+    rainforestMinTemperature: 0.6
+    rainforestMinHumidity: 0.58
+    coldBiomeMaxTemperature: 0.38
+    dryBiomeMinTemperature: 0.52
+    dryBiomeMaxHumidity: 0.58
+    minTreesPerTile: 15
+    maxTreesPerTile: 24
+    rainforestDensityMultiplier: 1.25
+    temperateDensityMultiplier: 1.05
+    coldDensityMultiplier: 1.12
+    dryBiomeDensityMultiplier: 0.72
+    minTreeSpacingInTileRadii: 0.25
+    rainforestSpacingMultiplier: 0.88
+    dryBiomeSpacingMultiplier: 1.18
+    candidatesPerTree: 3
+    borderBleedRadiusInTileRadii: 1.16
+    adjacentForestSeamFillStrength: 0.25
+    edgeOrganicNoiseStrength: 0.32
+    groveClusterNoiseStrength: 0.22
+    clusterNoiseFrequency: 0.45
+    normalizePrefabHeights: 1
+    targetTreeHeightInTileRadii: 0.44
+    globalScaleMultiplier: 1
+    rainforestScaleMultiplier: 1.08
+    dryBiomeScaleMultiplier: 0.9
+    coldBiomeScaleMultiplier: 1.05
+    temperateScaleMultiplier: 1
+    scaleVarianceRange: {x: 0.76, y: 1.26}
+    canopyWidthVarianceRange: {x: 0.88, y: 1.14}
+    rotationYRangeDegrees: {x: 0, y: 360}
+    maxTiltAngleDegrees: 4
+    groundSinkOffsetInTileRadii: 0.025
+    minElevationAboveSeaLevel: 0.06
+    shorelineClearanceInTileRadii: 0.14
+    riverClearanceWidthMultiplier: 1.35
+    riverExtraClearanceInTileRadii: 0.1
+    maxTerrainSlopeDegrees: 34
+    maxMountainMaskWeight: 0.34
+    maxCoastalCliffMaskWeight: 0.25
+    maxTreeElevation: 1.45
+    startingLocationClearanceInTileRadii: 0.42
+    resourceClearanceInTileRadii: 0.24
+    shadowCastingMode: 1
+    receiveShadows: 1
+    lod0MaxDistance: 26
+    lod1MaxDistance: 52
+    lod2MaxDistance: 95
+    forcedLodLevel: -1
+    maxRenderDistance: 0
   enablePolarGlaciers: 1
   polarGlacierLatitudeStart: 0.85
   polarGlacierEdgeNoiseStrength: 0.055

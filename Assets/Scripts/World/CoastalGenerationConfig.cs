@@ -3,6 +3,14 @@ using UnityEngine;
 
 namespace TerraIncognita.World
 {
+    public enum WaterDepthSourceMode
+    {
+        Auto = 0,
+        SceneDepthOnly = 1,
+        VertexFallbackOnly = 2,
+        Hybrid = 3
+    }
+
     [Serializable]
     public sealed class CoastalGenerationSettings
     {
@@ -111,53 +119,119 @@ namespace TerraIncognita.World
         [Range(0.02f, 0.35f)] public float cliffWetBandHeight = 0.12f;
 
         [Header("Shoreline & Coastal Water Transition")]
-        [Tooltip("Use the depth-gradient coastal ocean shader with animated shoreline foam.")]
+        [Tooltip("Use the depth-gradient coastal ocean shader with shallow seabed visibility and animated shoreline foam.")]
         public bool useCoastalOceanShader = true;
 
         [Tooltip("Subdivisions per hex tile for the coastal ocean mesh depth & foam sampling.")]
         [Range(1, 6)] public int oceanMeshSubdivisions = 3;
 
+        [Tooltip("Depth calculation source: Auto uses URP Scene Depth with vertex-depth fallback; VertexFallbackOnly works even without depth textures.")]
+        public WaterDepthSourceMode waterDepthSourceMode = WaterDepthSourceMode.Auto;
+
+        [Tooltip("Use URP _CameraOpaqueTexture for underwater seabed refraction and caustics (disable for pure alpha-blend fallback).")]
+        public bool useSceneColorRefraction = true;
+
+        [Tooltip("Shallow coastal shelf seabed depth below sea level (y = 0) near beaches.")]
+        [Range(0.06f, 0.45f)] public float coastalShelfDepth = 0.16f;
+
+        [Tooltip("Deep open-ocean seabed depth below sea level (y = 0) far offshore for smooth depth absorption.")]
+        [Range(0.20f, 1.50f)] public float deepOceanSeabedDepth = 0.55f;
+
         [Tooltip("Deep open-ocean water color.")]
-        public Color deepOceanColor = new Color(0.07f, 0.24f, 0.38f, 1f);
+        public Color deepOceanColor = new Color(0.045f, 0.145f, 0.285f, 1f);
 
         [Tooltip("Mid-depth coastal sea color.")]
-        public Color midOceanColor = new Color(0.13f, 0.38f, 0.50f, 1f);
+        public Color midOceanColor = new Color(0.08f, 0.34f, 0.50f, 1f);
 
-        [Tooltip("Shallow coastal water color near beaches and headlands.")]
-        public Color shallowWaterColor = new Color(0.27f, 0.58f, 0.62f, 1f);
+        [Tooltip("Shallow coastal water color near beaches and headlands (bright turquoise-aqua).")]
+        public Color shallowWaterColor = new Color(0.18f, 0.68f, 0.72f, 1f);
 
         [Tooltip("Inland lake water color.")]
-        public Color lakeWaterColor = new Color(0.15f, 0.44f, 0.56f, 1f);
+        public Color lakeWaterColor = new Color(0.10f, 0.40f, 0.53f, 1f);
 
-        [Tooltip("Shoreline surf & foam tint where water meets land and cliffs.")]
-        public Color shorelineFoamColor = new Color(0.88f, 0.94f, 0.96f, 0.85f);
+        [Tooltip("Sky reflection tint applied at grazing Fresnel viewing angles.")]
+        public Color waterFresnelColor = new Color(0.45f, 0.70f, 0.86f, 1f);
 
-        [Tooltip("Seabed depth at which shallow coastal water finishes blending into mid-depth sea.")]
-        [Range(0.04f, 0.5f)] public float shallowWaterDepth = 0.16f;
+        [Tooltip("Shoreline surf & foam tint where water meets land, cliffs, or submerged obstacles.")]
+        public Color shorelineFoamColor = new Color(0.91f, 0.96f, 0.98f, 0.62f);
 
-        [Tooltip("Seabed depth at which mid-depth sea finishes blending into deep ocean.")]
-        [Range(0.12f, 1.0f)] public float deepWaterDepth = 0.28f;
+        [Tooltip("Seabed depth (world units) for the clearest shallow coastal zone.")]
+        [Range(0.02f, 2.0f)] public float shallowWaterDepth = 0.14f;
 
-        [Tooltip("Width of the shoreline foam band in normalized depth units.")]
-        [Range(0.01f, 0.45f)] public float shorelineFoamWidth = 0.16f;
+        [Tooltip("Seabed depth (world units) where shallow turquoise finishes blending into mid-depth teal.")]
+        [Range(0.05f, 5.0f)] public float midWaterDepth = 0.30f;
+
+        [Tooltip("Seabed depth (world units) where mid-depth sea finishes blending into deep ocean.")]
+        [Range(0.10f, 12.0f)] public float deepWaterDepth = 0.55f;
+
+        [Tooltip("Exponential depth absorption strength (higher = faster transition to opaque deep water).")]
+        [Range(0.2f, 8.0f)] public float waterAbsorptionStrength = 2.6f;
+
+        [Tooltip("How clearly the underwater seabed remains visible in shallow coastal water.")]
+        [Range(0f, 1f)] public float shallowSeabedVisibility = 0.88f;
+
+        [Tooltip("Minimum water opacity right at the shoreline edge.")]
+        [Range(0f, 1f)] public float waterMinOpacity = 0.04f;
+
+        [Tooltip("Maximum water opacity in deep open ocean.")]
+        [Range(0.5f, 1f)] public float waterMaxOpacity = 0.97f;
+
+        [Tooltip("Subtle organic noise breaking up depth contours to prevent harsh depth bands.")]
+        [Range(0f, 0.35f)] public float waterDepthNoiseStrength = 0.08f;
+
+        [Tooltip("Screen-space underwater refraction distortion over visible seabed features.")]
+        [Range(0f, 0.06f)] public float waterRefractionStrength = 0.014f;
+
+        [Tooltip("Subtle animated caustic light shimmer projected onto visible shallow seabed.")]
+        [Range(0f, 0.6f)] public float waterCausticsStrength = 0.16f;
+
+        [Tooltip("World-space scale of underwater caustics.")]
+        [Range(0.5f, 16f)] public float waterCausticsScale = 4.2f;
+
+        [Tooltip("Animation speed of shallow underwater caustics.")]
+        [Range(0f, 3f)] public float waterCausticsSpeed = 0.65f;
+
+        [Tooltip("Width of the shoreline foam band in world depth units.")]
+        [Range(0.005f, 0.6f)] public float shorelineFoamWidth = 0.065f;
+
+        [Tooltip("Edge softness of shoreline foam breakup.")]
+        [Range(0.05f, 1f)] public float shorelineFoamSoftness = 0.45f;
 
         [Tooltip("Extra surf/whitewater intensity where waves meet coastal cliff bases.")]
-        [Range(0f, 1f)] public float cliffFoamBoost = 0.45f;
+        [Range(0f, 1.5f)] public float cliffFoamBoost = 0.55f;
 
         [Tooltip("Animation speed of lapping shoreline foam and ripples.")]
-        [Range(0f, 3f)] public float foamWaveSpeed = 0.85f;
+        [Range(0f, 3f)] public float foamWaveSpeed = 0.72f;
 
         [Tooltip("World-space noise scale for organic foam breakup.")]
-        [Range(0.5f, 12f)] public float foamNoiseScale = 3.2f;
+        [Range(0.5f, 16f)] public float foamNoiseScale = 4.5f;
 
         [Tooltip("World-space scale of surface water ripples.")]
-        [Range(0.5f, 12f)] public float waterRippleScale = 2.6f;
+        [Range(0.5f, 16f)] public float waterRippleScale = 3.2f;
 
-        [Tooltip("Visual strength of water surface ripples.")]
-        [Range(0f, 0.3f)] public float waterRippleStrength = 0.08f;
+        [Tooltip("Visual albedo modulation strength of subtle wave crests/troughs.")]
+        [Range(0f, 0.25f)] public float waterRippleStrength = 0.025f;
+
+        [Tooltip("Surface normal perturbation strength for ocean swells and wind wavelets.")]
+        [Range(0f, 0.6f)] public float waterNormalStrength = 0.24f;
+
+        [Tooltip("Fine high-frequency wind chop / capillary wave detail across the ocean.")]
+        [Range(0f, 1.5f)] public float waterWaveChoppiness = 0.72f;
+
+        [Tooltip("Crisp sunlit specular glint boost on ocean wave crests.")]
+        [Range(0f, 1.5f)] public float waterSpecularSparkle = 0.42f;
 
         [Tooltip("Specular smoothness of the ocean water surface.")]
-        [Range(0f, 1f)] public float waterSmoothness = 0.72f;
+        [Range(0f, 1f)] public float waterSmoothness = 0.86f;
+
+        [Tooltip("Fresnel falloff power for grazing-angle sky reflections.")]
+        [Range(1f, 8f)] public float waterFresnelPower = 4.2f;
+
+        [Tooltip("Strength of grazing-angle Fresnel reflection on the water surface.")]
+        [Range(0f, 1f)] public float waterFresnelStrength = 0.34f;
+
+        [Tooltip("Render queue for the transparent coastal ocean surface (default 2980 = Transparent-20, after opaque seabed and before rivers & hex grid).")]
+        [Range(2450, 3500)] public int oceanRenderQueue = 2980;
 
         [Header("River Water & Ocean Continuity")]
         [Tooltip("Automatically harmonize river mouth, foam, and smoothness with the coastal ocean settings so rivers and ocean read as one water system.")]
@@ -197,7 +271,13 @@ namespace TerraIncognita.World
         [Range(0f, 1f)] public float riverSmoothness = 0.72f;
 
         [Tooltip("Master opacity for river water (prevents transparent/invisible rivers and lets you tune translucency).")]
-        [Range(0.25f, 1f)] public float riverOpacity = 0.94f;
+        [Range(0.25f, 1f)] public float riverOpacity = 0.90f;
+
+        [Tooltip("How clearly the carved riverbed remains visible through shallow river edges.")]
+        [Range(0f, 1f)] public float riverBedVisibility = 0.42f;
+
+        [Tooltip("Subtle underwater refraction strength inside rivers.")]
+        [Range(0f, 0.05f)] public float riverRefractionStrength = 0.010f;
 
         [Tooltip("Height offset lifting river water above the land terrain mesh to prevent terrain clipping/occlusion.")]
         [Range(0.01f, 0.25f)] public float riverSurfaceHeightOffset = 0.045f;

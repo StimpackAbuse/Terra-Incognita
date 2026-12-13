@@ -276,6 +276,10 @@ namespace TerraIncognita.World
         [SerializeField] private CoastalGenerationConfig coastalConfig;
         [SerializeField] private CoastalGenerationSettings coastalSettings = new CoastalGenerationSettings();
 
+        [Header("Forest Vegetation")]
+        [SerializeField] private ForestVegetationConfig forestConfig;
+        [SerializeField] private ForestVegetationSettings forestSettings = new ForestVegetationSettings();
+
         [Header("Polar Glaciers (Floating Ocean Icebergs)")]
         [SerializeField] private bool enablePolarGlaciers = true;
         [SerializeField, Range(0.68f, 0.96f)] private float polarGlacierLatitudeStart = 0.85f;
@@ -432,6 +436,7 @@ namespace TerraIncognita.World
             if (generatedRoot != null)
             {
                 UpdateLoadedChunks();
+                RenderLoadedForestChunks(targetCamera);
                 UpdateNavMeshIfNeeded();
             }
         }
@@ -489,6 +494,7 @@ namespace TerraIncognita.World
                 $"{coastalCliffTileCount} cliff tiles, {polarGlacierTileCount} glacier tiles, " +
                 $"{plateauTileCount} plateaus, {basinTileCount} basins, " +
                 $"{wetlandTileCount} wetlands, {fordTileCount} fords/shallows, " +
+                $"{totalForestTreeCount} forest trees, " +
                 $"{startPositions.Length} starting locations.{hemisphereLandSummary}",
                 this);
 
@@ -656,6 +662,11 @@ namespace TerraIncognita.World
                 coastalSettings = coastalConfig.settings.Clone();
             }
 
+            if (forestConfig != null && forestConfig.settings != null)
+            {
+                forestSettings = forestConfig.settings.Clone();
+            }
+
             if (worldConfig == null)
                 return;
 
@@ -753,6 +764,11 @@ namespace TerraIncognita.World
             if (coastalConfig == null && worldConfig.coastalSettings != null)
             {
                 coastalSettings = worldConfig.coastalSettings.Clone();
+            }
+
+            if (forestConfig == null && worldConfig.forestSettings != null && worldConfig.forestSettings.HasAnyPrefabsAssigned())
+            {
+                forestSettings = worldConfig.forestSettings.Clone();
             }
 
             enablePolarGlaciers = worldConfig.enablePolarGlaciers;
@@ -2412,9 +2428,18 @@ namespace TerraIncognita.World
                 elevation = Mathf.Lerp(elevation, Mathf.Min(elevation, wetlandFlattenHeight), marshBlend);
             }
 
+            float shelfDepth = coastalCfg.coastalShelfDepth > 0.01f ? coastalCfg.coastalShelfDepth : 0.16f;
+            float deepSeabedDepth = coastalCfg.deepOceanSeabedDepth > 0.05f
+                ? Mathf.Max(coastalCfg.deepOceanSeabedDepth, shelfDepth + 0.08f)
+                : 0.55f;
+            float offshoreSlope = Mathf.SmoothStep(
+                0f,
+                1f,
+                Mathf.InverseLerp(0.02f, 0.34f, threshold - score));
+            float openSeabedHeight = -Mathf.Lerp(shelfDepth, deepSeabedDepth, offshoreSlope);
             float baseWaterHeight = cliffBlend > 0.001f
-                ? Mathf.Lerp(-0.18f, -coastalCfg.cliffBaseWaterDepth, cliffBlend)
-                : -0.18f;
+                ? Mathf.Lerp(openSeabedHeight, Mathf.Min(openSeabedHeight, -coastalCfg.cliffBaseWaterDepth), cliffBlend)
+                : openSeabedHeight;
             float cliffFaceRelief = 0f;
             if (cliffBlend > 0.001f && coastalCfg.cliffFaceReliefStrength > 0.0001f)
             {
@@ -2630,6 +2655,15 @@ namespace TerraIncognita.World
 
         private void GenerateFeatures(System.Random random)
         {
+            ForestVegetationSettings forestCfg = GetForestSettings();
+            float jungleMinTemp = Mathf.Clamp01(forestCfg.jungleMinTemperature);
+            float jungleMinHum = Mathf.Clamp01(forestCfg.jungleMinHumidity);
+            float jungleChance = Mathf.Clamp01(forestCfg.jungleGenerationChance);
+            float forestMinHum = Mathf.Clamp01(forestCfg.forestMinHumidity);
+            float forestChance = Mathf.Clamp01(forestCfg.forestGenerationChance);
+            bool allowSnowForest = forestCfg.allowForestOnSnowBiome;
+            float snowForestChance = Mathf.Clamp01(forestCfg.snowForestGenerationChance);
+
             for (int row = 0; row < mapHeight; row++)
             {
                 for (int column = 0; column < mapWidth; column++)
@@ -2638,7 +2672,6 @@ namespace TerraIncognita.World
                     if (!tile.IsLand ||
                         tile.IsGlacier ||
                         tile.Terrain == ProceduralHexTerrain.Mountain ||
-                        tile.Terrain == ProceduralHexTerrain.Snow ||
                         tile.Terrain == ProceduralHexTerrain.Glacier ||
                         tile.Terrain == ProceduralHexTerrain.CoastalCliff ||
                         tile.Terrain == ProceduralHexTerrain.CanyonPass)
@@ -2647,9 +2680,16 @@ namespace TerraIncognita.World
                     }
 
                     double roll = random.NextDouble();
-                    if (tile.Temperature > 0.60f && tile.Humidity > 0.58f && roll < 0.55)
+                    if (tile.Terrain == ProceduralHexTerrain.Snow)
+                    {
+                        if (allowSnowForest && tile.Humidity >= forestMinHum * 0.85f && roll < snowForestChance)
+                            tile.Feature = ProceduralHexFeature.Forest;
+                        continue;
+                    }
+
+                    if (tile.Temperature >= jungleMinTemp && tile.Humidity >= jungleMinHum && roll < jungleChance)
                         tile.Feature = ProceduralHexFeature.Jungle;
-                    else if (tile.Humidity > 0.48f && roll < 0.42)
+                    else if (tile.Humidity >= forestMinHum && roll < forestChance)
                         tile.Feature = ProceduralHexFeature.Forest;
                     else if (tile.Humidity > 0.64f && roll < 0.35)
                         tile.Feature = ProceduralHexFeature.Marsh;
@@ -3391,10 +3431,17 @@ namespace TerraIncognita.World
                 }
             }
 
+            chunkWorldSize = Mathf.Max(4f, chunkWorldSize);
+            chunkCountX = Mathf.Max(1, Mathf.CeilToInt(worldWidth / chunkWorldSize));
+            chunkCountZ = Mathf.Max(1, Mathf.CeilToInt(mapDepth / chunkWorldSize));
+            actualChunkWidth = worldWidth / chunkCountX;
+            actualChunkDepth = mapDepth / chunkCountZ;
+
             var layers = new List<MeshLayer>();
             Mesh terrainMesh = BuildSmoothTerrainMesh(curvedRiverSegments, out TerrainHeightGrid heightGrid);
             generatedMeshes.Add(terrainMesh);
             layers.Add(new MeshLayer("Smooth Terrain", terrainMesh, terrainMaterial, true, false));
+            BuildForestVegetation(heightGrid, curvedRiverSegments);
             AddNavMeshAreaLayers(layers, terrainMesh, curvedRiverSegments);
 
             Mesh oceanMesh = BuildCoastalOceanMesh(heightGrid);
@@ -3415,6 +3462,7 @@ namespace TerraIncognita.World
             var resourceBuilders = new Dictionary<ProceduralHexResource, HexMeshBuilder>();
             var startBuilder = new HexMeshBuilder();
 
+            bool renderForestPlaceholders = ShouldRenderPlaceholderForestMarkers();
             for (int row = 0; row < mapHeight; row++)
             {
                 for (int column = 0; column < mapWidth; column++)
@@ -3424,10 +3472,15 @@ namespace TerraIncognita.World
                     float top = Mathf.Max(0.06f, GetSurfaceHeight(center.x, center.z));
                     if (tile.Feature != ProceduralHexFeature.None)
                     {
-                        HexMeshBuilder featureBuilder = GetBuilder(
-                            featureBuilders,
-                            tile.Feature);
-                        AddFeatureGeometry(featureBuilder, tile.Feature, center, top);
+                        bool isForestFeature = tile.Feature == ProceduralHexFeature.Forest ||
+                                               tile.Feature == ProceduralHexFeature.Jungle;
+                        if (!isForestFeature || renderForestPlaceholders)
+                        {
+                            HexMeshBuilder featureBuilder = GetBuilder(
+                                featureBuilders,
+                                tile.Feature);
+                            AddFeatureGeometry(featureBuilder, tile.Feature, center, top);
+                        }
                     }
 
                     if (tile.Resource != ProceduralHexResource.None)
@@ -3698,6 +3751,7 @@ namespace TerraIncognita.World
                 }
             }
             loadedChunks.Add(key, chunkObject);
+            OnForestChunkLoaded(key);
             NotifyChunksChangedForNavMesh();
         }
 
@@ -3727,6 +3781,7 @@ namespace TerraIncognita.World
             }
             DestroyOwnedObject(chunkObject);
             loadedChunks.Remove(key);
+            OnForestChunkUnloaded(key);
             NotifyChunksChangedForNavMesh();
         }
 
@@ -4321,22 +4376,42 @@ namespace TerraIncognita.World
                 material = new Material(shader);
             }
 
+            material.name = "Generated River Water";
+            material.hideFlags = HideFlags.DontSave;
+            ApplyRiverMaterialProperties(material, cfg);
+            activeRiverWaterMaterial = material;
+            generatedMaterials.Add(material);
+            return material;
+        }
+
+        private void ApplyRiverMaterialProperties(Material material, CoastalGenerationSettings cfg)
+        {
+            if (material == null || cfg == null)
+                return;
+
             // Guard against zero-initialized serialized fields when upgrading an existing open scene
             bool hasValidRiverDeep = (cfg.riverDeepColor.r + cfg.riverDeepColor.g + cfg.riverDeepColor.b) > 0.001f;
             bool hasValidRiverShallow = (cfg.riverShallowColor.r + cfg.riverShallowColor.g + cfg.riverShallowColor.b) > 0.001f;
             bool hasValidRiverFoam = (cfg.riverFoamColor.r + cfg.riverFoamColor.g + cfg.riverFoamColor.b) > 0.001f;
-            Color safeRiverDeep = hasValidRiverDeep ? cfg.riverDeepColor : new Color(0.11f, 0.36f, 0.49f, 0.96f);
-            Color safeRiverShallow = hasValidRiverShallow ? cfg.riverShallowColor : new Color(0.24f, 0.55f, 0.60f, 0.88f);
-            Color safeRiverFoam = hasValidRiverFoam ? cfg.riverFoamColor : new Color(0.88f, 0.94f, 0.96f, 0.55f);
-            float safeOpacity = cfg.riverOpacity > 0.01f ? Mathf.Clamp(cfg.riverOpacity, 0.25f, 1f) : 0.94f;
+            bool hasValidFresnel = (cfg.waterFresnelColor.r + cfg.waterFresnelColor.g + cfg.waterFresnelColor.b) > 0.001f;
+            Color safeRiverDeep = hasValidRiverDeep ? cfg.riverDeepColor : new Color(0.09f, 0.41f, 0.56f, 0.92f);
+            Color safeRiverShallow = hasValidRiverShallow ? cfg.riverShallowColor : new Color(0.20f, 0.72f, 0.74f, 0.72f);
+            Color safeRiverFoam = hasValidRiverFoam ? cfg.riverFoamColor : new Color(0.91f, 0.96f, 0.98f, 0.48f);
+            Color safeFresnel = hasValidFresnel ? cfg.waterFresnelColor : new Color(0.58f, 0.80f, 0.90f, 1f);
+            float safeOpacity = cfg.riverOpacity > 0.01f ? Mathf.Clamp(cfg.riverOpacity, 0.25f, 1f) : 0.90f;
             float safeEdgeSoftness = cfg.riverEdgeSoftness > 0.01f ? Mathf.Clamp(cfg.riverEdgeSoftness, 0.05f, 0.5f) : 0.30f;
             float safeRippleScale = cfg.riverRippleScale > 0.05f ? cfg.riverRippleScale : 2.8f;
             float safeFlowSpeed = cfg.riverFlowSpeed > 0.001f ? cfg.riverFlowSpeed : riverFlowSpeed;
-            float safeRippleStrength = cfg.riverRippleStrength > 0.001f ? cfg.riverRippleStrength : 0.085f;
-            float safeNormalStrength = cfg.riverNormalStrength > 0.001f ? cfg.riverNormalStrength : 0.055f;
+            float safeRippleStrength = cfg.riverRippleStrength > 0.001f ? cfg.riverRippleStrength : 0.055f;
+            float safeNormalStrength = cfg.riverNormalStrength > 0.001f ? cfg.riverNormalStrength : 0.08f;
             float safeFoamWidth = cfg.riverBankFoamWidth > 0.001f ? cfg.riverBankFoamWidth : 0.065f;
-            float safeFoamStrength = cfg.riverBankFoamStrength > 0.001f ? cfg.riverBankFoamStrength : 0.45f;
-            float safeFoamAlpha = safeRiverFoam.a > 0.01f ? safeRiverFoam.a : 0.55f;
+            float safeFoamStrength = cfg.riverBankFoamStrength > 0.001f ? cfg.riverBankFoamStrength : 0.38f;
+            float safeFoamAlpha = safeRiverFoam.a > 0.01f ? safeRiverFoam.a : 0.48f;
+            float safeRiverbedVisibility = cfg.waterMaxOpacity > 0.01f ? Mathf.Clamp01(cfg.riverBedVisibility) : 0.42f;
+            float safeRiverRefraction = cfg.waterMaxOpacity > 0.01f ? Mathf.Clamp(cfg.riverRefractionStrength, 0f, 0.05f) : 0.010f;
+            float safeFresnelPower = cfg.waterFresnelPower > 0.1f ? cfg.waterFresnelPower : 4.0f;
+            float safeFresnelStrength = cfg.waterMaxOpacity > 0.01f ? Mathf.Clamp01(cfg.waterFresnelStrength * 0.88f) : 0.28f;
+            bool useRefraction = cfg.waterMaxOpacity > 0.01f ? cfg.useSceneColorRefraction : true;
             bool syncWithOcean = cfg.syncRiverWithOcean || (!hasValidRiverDeep && !hasValidRiverShallow);
 
             Color deep = syncWithOcean
@@ -4351,8 +4426,13 @@ namespace TerraIncognita.World
                     Mathf.Lerp(cfg.shallowWaterColor.r, safeRiverShallow.r, 0.35f),
                     Mathf.Lerp(cfg.shallowWaterColor.g, safeRiverShallow.g, 0.35f),
                     Mathf.Lerp(cfg.shallowWaterColor.b, safeRiverShallow.b, 0.35f),
-                    safeOpacity * 0.92f)
-                : new Color(safeRiverShallow.r, safeRiverShallow.g, safeRiverShallow.b, safeOpacity * 0.92f);
+                    safeOpacity * 0.82f)
+                : new Color(safeRiverShallow.r, safeRiverShallow.g, safeRiverShallow.b, safeOpacity * 0.82f);
+            Color mouth = new Color(
+                cfg.shallowWaterColor.r,
+                cfg.shallowWaterColor.g,
+                cfg.shallowWaterColor.b,
+                Mathf.Clamp(safeOpacity * 0.80f, 0.35f, 0.92f));
             Color foam = syncWithOcean
                 ? new Color(cfg.shorelineFoamColor.r, cfg.shorelineFoamColor.g, cfg.shorelineFoamColor.b, safeFoamAlpha)
                 : new Color(safeRiverFoam.r, safeRiverFoam.g, safeRiverFoam.b, safeFoamAlpha);
@@ -4360,13 +4440,12 @@ namespace TerraIncognita.World
                 ? cfg.waterSmoothness
                 : (cfg.riverSmoothness > 0.01f ? cfg.riverSmoothness : cfg.waterSmoothness);
 
-            material.name = "Generated River Water";
-            material.hideFlags = HideFlags.DontSave;
             material.renderQueue = cfg.riverRenderQueue >= 2450 ? Mathf.Clamp(cfg.riverRenderQueue, 2450, 3500) : 2990;
             material.SetColor("_DeepColor", deep);
             material.SetColor("_ShallowColor", shallow);
-            material.SetColor("_MouthColor", cfg.shallowWaterColor);
+            material.SetColor("_MouthColor", mouth);
             material.SetColor("_FoamColor", foam);
+            material.SetColor("_FresnelColor", safeFresnel);
             material.SetFloat("_FlowSpeed", safeFlowSpeed);
             material.SetFloat("_RippleScale", safeRippleScale);
             material.SetFloat("_RippleStrength", safeRippleStrength);
@@ -4375,11 +4454,14 @@ namespace TerraIncognita.World
             material.SetFloat("_FoamWidth", safeFoamWidth);
             material.SetFloat("_FoamStrength", safeFoamStrength);
             material.SetFloat("_Smoothness", smoothness);
+            material.SetFloat("_FresnelPower", safeFresnelPower);
+            material.SetFloat("_FresnelStrength", safeFresnelStrength);
+            material.SetFloat("_RiverbedVisibility", safeRiverbedVisibility);
+            material.SetFloat("_RefractionStrength", safeRiverRefraction);
+            material.SetFloat("_UseSceneColorRefraction", useRefraction ? 1f : 0f);
             material.SetFloat("_WaveSpeed", cfg.foamWaveSpeed);
             material.SetFloat("_OceanRippleScale", cfg.waterRippleScale);
             material.SetFloat("_WorldWidth", worldWidth);
-            generatedMaterials.Add(material);
-            return material;
         }
 
         private void AddRiverGeometry(
@@ -5455,12 +5537,15 @@ namespace TerraIncognita.World
 
             generatedMeshes.Clear();
             generatedMaterials.Clear();
+            activeCoastalOceanMaterial = null;
+            activeRiverWaterMaterial = null;
             chunkMeshData.Clear();
             loadedChunks.Clear();
             requiredChunks.Clear();
             chunksToCreate.Clear();
             chunksToRemove.Clear();
             generatedRoot = null;
+            ClearForestVegetation();
             ClearNavMeshState();
         }
 
@@ -5683,6 +5768,7 @@ namespace TerraIncognita.World
             if (Application.isPlaying && loadedChunks.Count > 0)
             {
                 RefreshChunkMaterialProperties();
+                ApplyWaterMaterialSettings();
             }
         }
 

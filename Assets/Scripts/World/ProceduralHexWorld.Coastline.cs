@@ -9,6 +9,8 @@ namespace TerraIncognita.World
     {
         private bool[,] openOceanTiles;
         private readonly List<Vector2> cachedRiverMouthPositions = new List<Vector2>();
+        private Material activeCoastalOceanMaterial;
+        private Material activeRiverWaterMaterial;
 
         private readonly struct TerrainHeightGrid
         {
@@ -628,7 +630,7 @@ namespace TerraIncognita.World
             var colors = new Color[vertexCount];
             var uvs = new Vector2[vertexCount];
 
-            float deepDepth = Mathf.Max(0.06f, cfg.deepWaterDepth);
+            float deepDepth = Mathf.Max(0.10f, cfg.deepWaterDepth > 0.01f ? cfg.deepWaterDepth : 0.55f);
 
             for (int r = 0; r < rows; r++)
             {
@@ -701,32 +703,137 @@ namespace TerraIncognita.World
             if (!cfg.useCoastalOceanShader)
                 return oceanMaterial;
 
-            Shader shader = Shader.Find("TerraIncognita/CoastalOcean");
-            if (shader == null)
-                return oceanMaterial;
-
-            var material = new Material(shader)
+            Material material;
+            if (oceanMaterial != null &&
+                oceanMaterial.shader != null &&
+                oceanMaterial.shader.name == "TerraIncognita/CoastalOcean")
             {
-                name = "Generated Coastal Ocean Surface",
-                hideFlags = HideFlags.DontSave
-            };
+                material = new Material(oceanMaterial);
+            }
+            else
+            {
+                Shader shader = Shader.Find("TerraIncognita/CoastalOcean");
+                if (shader == null)
+                    return oceanMaterial;
+                material = new Material(shader);
+            }
 
-            material.SetColor("_DeepColor", cfg.deepOceanColor);
-            material.SetColor("_MidColor", cfg.midOceanColor);
-            material.SetColor("_ShallowColor", cfg.shallowWaterColor);
-            material.SetColor("_LakeColor", cfg.lakeWaterColor);
-            material.SetColor("_FoamColor", cfg.shorelineFoamColor);
-            material.SetFloat("_ShallowThreshold", Mathf.Clamp01(cfg.shallowWaterDepth / Mathf.Max(0.06f, cfg.deepWaterDepth)));
-            material.SetFloat("_FoamWidth", cfg.shorelineFoamWidth);
+            material.name = "Generated Coastal Ocean Surface";
+            material.hideFlags = HideFlags.DontSave;
+            ApplyCoastalOceanMaterialProperties(material, cfg);
+            activeCoastalOceanMaterial = material;
+            generatedMaterials.Add(material);
+            return material;
+        }
+
+        private void ApplyCoastalOceanMaterialProperties(Material material, CoastalGenerationSettings cfg)
+        {
+            if (material == null || cfg == null)
+                return;
+
+            // Guard against zero-initialized serialized fields when upgrading an existing open scene
+            bool hasValidShallow = (cfg.shallowWaterColor.r + cfg.shallowWaterColor.g + cfg.shallowWaterColor.b) > 0.001f;
+            bool hasValidMid = (cfg.midOceanColor.r + cfg.midOceanColor.g + cfg.midOceanColor.b) > 0.001f;
+            bool hasValidDeep = (cfg.deepOceanColor.r + cfg.deepOceanColor.g + cfg.deepOceanColor.b) > 0.001f;
+            bool hasValidLake = (cfg.lakeWaterColor.r + cfg.lakeWaterColor.g + cfg.lakeWaterColor.b) > 0.001f;
+            bool hasValidFresnel = (cfg.waterFresnelColor.r + cfg.waterFresnelColor.g + cfg.waterFresnelColor.b) > 0.001f;
+            bool hasValidFoam = (cfg.shorelineFoamColor.r + cfg.shorelineFoamColor.g + cfg.shorelineFoamColor.b) > 0.001f;
+
+            Color safeShallow = hasValidShallow ? cfg.shallowWaterColor : new Color(0.18f, 0.68f, 0.72f, 1f);
+            Color safeMid = hasValidMid ? cfg.midOceanColor : new Color(0.08f, 0.34f, 0.50f, 1f);
+            Color safeDeep = hasValidDeep ? cfg.deepOceanColor : new Color(0.045f, 0.145f, 0.285f, 1f);
+            Color safeLake = hasValidLake ? cfg.lakeWaterColor : new Color(0.10f, 0.40f, 0.53f, 1f);
+            Color safeFresnel = hasValidFresnel ? cfg.waterFresnelColor : new Color(0.45f, 0.70f, 0.86f, 1f);
+            Color safeFoam = hasValidFoam ? cfg.shorelineFoamColor : new Color(0.91f, 0.96f, 0.98f, 0.62f);
+
+            float safeShallowDepth = cfg.shallowWaterDepth > 0.005f ? cfg.shallowWaterDepth : 0.14f;
+            float safeMidDepth = cfg.midWaterDepth > 0.01f
+                ? Mathf.Max(cfg.midWaterDepth, safeShallowDepth + 0.02f)
+                : Mathf.Max(0.30f, safeShallowDepth + 0.12f);
+            float safeDeepDepth = cfg.deepWaterDepth > 0.02f
+                ? Mathf.Max(cfg.deepWaterDepth, safeMidDepth + 0.02f)
+                : Mathf.Max(0.55f, safeMidDepth + 0.18f);
+            float safeAbsorption = cfg.waterAbsorptionStrength > 0.01f ? cfg.waterAbsorptionStrength : 2.6f;
+            float safeVisibility = (cfg.shallowSeabedVisibility > 0.001f || cfg.waterMaxOpacity > 0.01f)
+                ? Mathf.Clamp01(cfg.shallowSeabedVisibility)
+                : 0.88f;
+            float safeMinOpacity = cfg.waterMaxOpacity > 0.01f ? Mathf.Clamp01(cfg.waterMinOpacity) : 0.04f;
+            float safeMaxOpacity = cfg.waterMaxOpacity > 0.01f ? Mathf.Clamp(cfg.waterMaxOpacity, 0.5f, 1f) : 0.97f;
+            float safeDepthNoise = cfg.waterMaxOpacity > 0.01f ? Mathf.Clamp(cfg.waterDepthNoiseStrength, 0f, 0.35f) : 0.08f;
+            float safeRefraction = cfg.waterMaxOpacity > 0.01f ? Mathf.Clamp(cfg.waterRefractionStrength, 0f, 0.06f) : 0.014f;
+            float safeCausticsStrength = cfg.waterMaxOpacity > 0.01f ? Mathf.Clamp(cfg.waterCausticsStrength, 0f, 0.6f) : 0.16f;
+            float safeCausticsScale = cfg.waterCausticsScale > 0.05f ? cfg.waterCausticsScale : 4.2f;
+            float safeCausticsSpeed = cfg.waterMaxOpacity > 0.01f ? Mathf.Max(0f, cfg.waterCausticsSpeed) : 0.65f;
+            float safeFoamWidth = cfg.shorelineFoamWidth > 0.001f ? cfg.shorelineFoamWidth : 0.065f;
+            float safeFoamSoftness = cfg.shorelineFoamSoftness > 0.01f ? cfg.shorelineFoamSoftness : 0.45f;
+            float safeNormalStrength = cfg.waterNormalStrength > 0.001f ? cfg.waterNormalStrength : 0.24f;
+            float safeWaveChoppiness = cfg.waterWaveChoppiness > 0.001f ? cfg.waterWaveChoppiness : 0.72f;
+            float safeSpecularSparkle = (cfg.waterSpecularSparkle > 0.001f || cfg.waterWaveChoppiness > 0.001f)
+                ? Mathf.Clamp(cfg.waterSpecularSparkle, 0f, 1.5f)
+                : 0.42f;
+            float safeFresnelPower = cfg.waterFresnelPower > 0.1f ? cfg.waterFresnelPower : 4.2f;
+            float safeFresnelStrength = cfg.waterMaxOpacity > 0.01f ? Mathf.Clamp01(cfg.waterFresnelStrength) : 0.34f;
+            bool useRefraction = cfg.waterMaxOpacity > 0.01f ? cfg.useSceneColorRefraction : true;
+            int renderQueue = cfg.oceanRenderQueue >= 2450 ? Mathf.Clamp(cfg.oceanRenderQueue, 2450, 3500) : 2980;
+
+            material.renderQueue = renderQueue;
+            material.SetColor("_DeepColor", safeDeep);
+            material.SetColor("_MidColor", safeMid);
+            material.SetColor("_ShallowColor", safeShallow);
+            material.SetColor("_LakeColor", safeLake);
+            material.SetColor("_FresnelColor", safeFresnel);
+            material.SetColor("_FoamColor", safeFoam);
+
+            material.SetFloat("_DepthMode", (float)cfg.waterDepthSourceMode);
+            material.SetFloat("_ShallowDepth", safeShallowDepth);
+            material.SetFloat("_MidDepth", safeMidDepth);
+            material.SetFloat("_DeepDepth", safeDeepDepth);
+            material.SetFloat("_ShallowThreshold", Mathf.Clamp01(safeShallowDepth / Mathf.Max(0.06f, safeDeepDepth)));
+            material.SetFloat("_AbsorptionStrength", safeAbsorption);
+            material.SetFloat("_ShallowVisibility", safeVisibility);
+            material.SetFloat("_MinOpacity", safeMinOpacity);
+            material.SetFloat("_MaxOpacity", safeMaxOpacity);
+            material.SetFloat("_DepthNoiseStrength", safeDepthNoise);
+            material.SetFloat("_FallbackMaxDepth", safeDeepDepth);
+            material.SetFloat("_UseSceneColorRefraction", useRefraction ? 1f : 0f);
+
+            material.SetFloat("_RefractionStrength", safeRefraction);
+            material.SetFloat("_CausticsStrength", safeCausticsStrength);
+            material.SetFloat("_CausticsScale", safeCausticsScale);
+            material.SetFloat("_CausticsSpeed", safeCausticsSpeed);
+
+            material.SetFloat("_FoamWidth", safeFoamWidth);
+            material.SetFloat("_FoamSoftness", safeFoamSoftness);
             material.SetFloat("_CliffFoamBoost", cfg.cliffFoamBoost);
             material.SetFloat("_WaveSpeed", cfg.foamWaveSpeed);
             material.SetFloat("_FoamNoiseScale", cfg.foamNoiseScale);
             material.SetFloat("_RippleScale", cfg.waterRippleScale);
             material.SetFloat("_RippleStrength", cfg.waterRippleStrength);
+            material.SetFloat("_NormalStrength", safeNormalStrength);
+            material.SetFloat("_WaveChoppiness", safeWaveChoppiness);
+            material.SetFloat("_SpecularSparkle", safeSpecularSparkle);
             material.SetFloat("_Smoothness", cfg.waterSmoothness);
+            material.SetFloat("_FresnelPower", safeFresnelPower);
+            material.SetFloat("_FresnelStrength", safeFresnelStrength);
             material.SetFloat("_WorldWidth", worldWidth);
-            generatedMaterials.Add(material);
-            return material;
+        }
+
+        [ContextMenu("Apply Water Settings Live")]
+        public void ApplyWaterMaterialSettings()
+        {
+            CoastalGenerationSettings cfg = coastalConfig != null && coastalConfig.settings != null
+                ? coastalConfig.settings
+                : GetCoastalSettings();
+
+            if (activeCoastalOceanMaterial != null)
+            {
+                ApplyCoastalOceanMaterialProperties(activeCoastalOceanMaterial, cfg);
+            }
+
+            if (activeRiverWaterMaterial != null)
+            {
+                ApplyRiverMaterialProperties(activeRiverWaterMaterial, cfg);
+            }
         }
     }
 }

@@ -110,6 +110,9 @@ namespace TerraIncognita.World
         [Header("Coastal Generation & Cliffs")]
         public CoastalGenerationSettings coastalSettings = new CoastalGenerationSettings();
 
+        [Header("Forest Vegetation")]
+        public ForestVegetationSettings forestSettings = new ForestVegetationSettings();
+
         [Header("Polar Glaciers (Floating Ocean Icebergs)")]
         public bool enablePolarGlaciers = true;
         [Range(0.68f, 0.96f)] public float polarGlacierLatitudeStart = 0.85f;

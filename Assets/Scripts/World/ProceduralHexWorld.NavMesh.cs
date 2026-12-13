@@ -69,6 +69,7 @@ namespace TerraIncognita.World
 
         private void OnDisable()
         {
+            UnregisterEditorSceneViewForestRender();
             if (navMeshSurface != null)
             {
                 navMeshSurface.RemoveData();
@@ -77,6 +78,7 @@ namespace TerraIncognita.World
 
         private void OnDestroy()
         {
+            ClearForestVegetation();
             ClearNavMeshState();
         }
 
@@ -95,7 +97,8 @@ namespace TerraIncognita.World
             float slopeDegrees,
             float ridge,
             TerrainFeatureWeights weights,
-            bool isRiverChannel)
+            bool isRiverChannel,
+            bool isForestFootprint = false)
         {
             // 1. Canyons / mountain passes remain navigable corridors through mountains
             if (enableCanyonPasses &&
@@ -154,7 +157,19 @@ namespace TerraIncognita.World
                 return NotWalkableNavArea;
             }
 
-            // 7. Wetlands / marshes are walkable with higher pathing cost and slower movement
+            // 7. Static forest vegetation obstacles / slow-movement woodland areas
+            //    (When ForestNavMeshMode.NavMeshObstacles is selected, terrain stays walkable
+            //     underneath so dynamic carving NavMeshObstacles can be removed at runtime.)
+            if (isForestFootprint)
+            {
+                ForestVegetationSettings forestCfg = GetForestSettings();
+                if (forestCfg.forestNavMeshMode == ForestNavMeshMode.StaticBakeBlock)
+                    return NotWalkableNavArea;
+                if (forestCfg.forestNavMeshMode == ForestNavMeshMode.SlowMovementArea)
+                    return Mathf.Clamp(forestCfg.forestNavAreaIndex, 0, 31);
+            }
+
+            // 8. Wetlands / marshes are walkable with higher pathing cost and slower movement
             if (enableWetlands && weights.Wetland >= wetlandNavThreshold)
             {
                 return Mathf.Clamp(wetlandNavAreaIndex, 0, 31);
@@ -316,12 +331,14 @@ namespace TerraIncognita.World
                 int landCount = ClipAboveSeaLevel(clipInput, 3, clipOutput, walkableSeaLevel);
                 if (landCount >= 3)
                 {
+                    bool isForestFootprint = IsPointInForestNavFootprint(centroid.x, centroid.z);
                     int landArea = ClassifyNavMeshArea(
                         Mathf.Max(centroid.y, walkableSeaLevel),
                         slopeDegrees,
                         ridge,
                         weights,
-                        false);
+                        false,
+                        isForestFootprint);
 
                     if (!builders.TryGetValue(landArea, out NavMeshAreaMeshBuilder landBuilder))
                     {
@@ -527,6 +544,9 @@ namespace TerraIncognita.World
             SetAreaCostSafe(polarIceNavAreaIndex, polarIceNavAreaCost);
             SetAreaCostSafe(riverNavAreaIndex, riverNavAreaCost);
             SetAreaCostSafe(waterNavAreaIndex, waterNavAreaCost);
+            ForestVegetationSettings forestCfg = GetForestSettings();
+            if (forestCfg.forestNavMeshMode == ForestNavMeshMode.SlowMovementArea)
+                SetAreaCostSafe(forestCfg.forestNavAreaIndex, forestCfg.forestNavAreaCost);
         }
 
         private static void SetAreaCostSafe(int areaIndex, float cost)
