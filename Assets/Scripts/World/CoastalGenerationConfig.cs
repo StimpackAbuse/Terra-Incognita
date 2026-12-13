@@ -146,8 +146,26 @@ namespace TerraIncognita.World
         [Tooltip("Shallow coastal water color near beaches and headlands (bright turquoise-aqua).")]
         public Color shallowWaterColor = new Color(0.18f, 0.68f, 0.72f, 1f);
 
-        [Tooltip("Inland lake water color.")]
-        public Color lakeWaterColor = new Color(0.10f, 0.40f, 0.53f, 1f);
+        [Tooltip("Shallow bank color for inland lakes and landlocked seas.")]
+        public Color lakeShallowColor = new Color(0.14f, 0.48f, 0.58f, 1f);
+
+        [Tooltip("Deep surface color for inland lakes and landlocked seas.")]
+        public Color lakeWaterColor = new Color(0.08f, 0.34f, 0.49f, 1f);
+
+        [Tooltip("Surface-focused opacity for lakes and landlocked seas so they remain clearly visible even when shallow.")]
+        [Range(0.4f, 1f)] public float lakeSurfaceOpacity = 0.88f;
+
+        [Tooltip("Subtle bank/seabed visibility hint near lake shores (kept low so lakes stay surface-focused).")]
+        [Range(0f, 1f)] public float lakeSeabedVisibility = 0.15f;
+
+        [Tooltip("Calm glassy surface smoothness for lakes and landlocked seas.")]
+        [Range(0f, 1f)] public float lakeSmoothness = 0.90f;
+
+        [Tooltip("Gentle sheltered ripple normal strength for lakes and landlocked seas.")]
+        [Range(0f, 0.4f)] public float lakeNormalStrength = 0.10f;
+
+        [Tooltip("Sky reflection Fresnel strength on calm lake and landlocked sea surfaces.")]
+        [Range(0f, 1f)] public float lakeFresnelStrength = 0.42f;
 
         [Tooltip("Sky reflection tint applied at grazing Fresnel viewing angles.")]
         public Color waterFresnelColor = new Color(0.45f, 0.70f, 0.86f, 1f);

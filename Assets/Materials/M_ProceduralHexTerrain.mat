@@ -88,6 +88,10 @@ Material:
         m_Texture: {fileID: 2800000, guid: bf149c7a64b176949ba41e19c1374d6c, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _SeabedTex:
+        m_Texture: {fileID: 2800000, guid: a7c4e91f3d284b6aa15c9e02f8b7d314, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _BiomeBlendWidth: 0.22
@@ -112,6 +116,10 @@ Material:
     - _RiverbankBlendStrength: 0.22
     - _RockHeightBlend: 0.7
     - _RockHeightStart: 0.45
+    - _SeabedDepthFade: 0.34
+    - _SeabedTextureScale: 0.14
+    - _SeabedTransitionHeight: 0
+    - _SeabedTransitionWidth: 0.032
     - _ShoreBlend: 0.9
     - _SlopeEnd: 0.68
     - _SlopeStart: 0.24
@@ -119,6 +127,8 @@ Material:
     - _SnowHeightFade: 0.48
     - _SnowTempEnd: 0.45
     - _SnowTempStart: 0.18
+    - _WetShoreDarken: 0.32
+    - _WetShoreHeight: 0.065
     - _WetSmoothness: 0.42
     - _WetnessStrength: 0.65
     - _WorldWidth: 1024
@@ -127,6 +137,8 @@ Material:
     - _RiverColor: {r: 1, g: 1, b: 1, a: 1}
     - _RockColor: {r: 1, g: 1, b: 1, a: 1}
     - _SandColor: {r: 1, g: 1, b: 1, a: 1}
+    - _SeabedColor: {r: 0.78, g: 0.9, b: 0.88, a: 1}
+    - _SeabedDeepColor: {r: 0.2, g: 0.4, b: 0.48, a: 1}
     - _SnowColor: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

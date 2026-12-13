@@ -19,8 +19,8 @@ namespace TerraIncognita.World
         [Range(1, 6)] public int narrowConnectionMaxDistanceToWater = 3;
         [Range(1, 4)] public int archipelagoNarrowConnectionMaxDistanceToWater = 2;
         [Range(2, 30)] public int isthmusMinimumCoreTiles = 6;
-        [Range(0, 3)] public int isthmusChannelExpansionPasses = 1;
-        [Range(0f, 0.6f)] public float isthmusCoastNoiseStrength = 0.22f;
+        [Range(0, 3)] public int isthmusChannelExpansionPasses = 0;
+        [Range(0f, 0.6f)] public float isthmusCoastNoiseStrength = 0.34f;
         public bool removePinchPointBridges = true;
 
         [Header("Continents")]

@@ -118,8 +118,8 @@ namespace TerraIncognita.World
         [SerializeField, Range(1, 6)] private int narrowConnectionMaxDistanceToWater = 3;
         [SerializeField, Range(1, 4)] private int archipelagoNarrowConnectionMaxDistanceToWater = 2;
         [SerializeField, Range(2, 30)] private int isthmusMinimumCoreTiles = 6;
-        [SerializeField, Range(0, 3)] private int isthmusChannelExpansionPasses = 1;
-        [SerializeField, Range(0f, 0.6f)] private float isthmusCoastNoiseStrength = 0.22f;
+        [SerializeField, Range(0, 3)] private int isthmusChannelExpansionPasses = 0;
+        [SerializeField, Range(0f, 0.6f)] private float isthmusCoastNoiseStrength = 0.34f;
         [SerializeField] private bool removePinchPointBridges = true;
 
         [Header("Continents")]
@@ -2186,8 +2186,8 @@ namespace TerraIncognita.World
         private static void ConvertTileToForcedOcean(HexTile tile)
         {
             tile.IsLand = false;
-            tile.Elevation = -0.18f;
-            tile.Terrain = ProceduralHexTerrain.DeepOcean;
+            tile.Elevation = -0.10f;
+            tile.Terrain = ProceduralHexTerrain.Coast;
             tile.Feature = ProceduralHexFeature.None;
             tile.Resource = ProceduralHexResource.None;
         }
@@ -2286,7 +2286,8 @@ namespace TerraIncognita.World
             float forcedOceanBlend = GetForcedOceanBlend(worldX, worldZ);
             if (forcedOceanBlend > 0f)
             {
-                score = Mathf.Lerp(score, Mathf.Min(score, threshold - 0.16f), forcedOceanBlend);
+                float straitTarget = threshold - Mathf.Lerp(0.035f, 0.095f, forcedOceanBlend);
+                score = Mathf.Lerp(score, Mathf.Min(score, straitTarget), forcedOceanBlend);
             }
             return score;
         }
@@ -2336,7 +2337,10 @@ namespace TerraIncognita.World
             float forcedOceanBlend = GetForcedOceanBlend(worldX, worldZ);
             if (forcedOceanBlend > 0f)
             {
-                score = Mathf.Lerp(score, Mathf.Min(score, threshold - 0.16f), forcedOceanBlend);
+                // Gently depress carved isthmuses into natural coastal straits rather than radical deep-ocean cutouts.
+                float organicShoreMod = (detail - 0.5f) * 0.032f + (coast - 0.5f) * 0.024f;
+                float straitTarget = threshold - Mathf.Lerp(0.035f, 0.095f, forcedOceanBlend) + organicShoreMod * (1f - forcedOceanBlend * 0.45f);
+                score = Mathf.Lerp(score, Mathf.Min(score, straitTarget), forcedOceanBlend);
             }
             float landBlend = Mathf.SmoothStep(
                 0f,
@@ -2436,6 +2440,12 @@ namespace TerraIncognita.World
                 0f,
                 1f,
                 Mathf.InverseLerp(0.02f, 0.34f, threshold - score));
+            // Keep narrow carved straits naturally shallower (coastal shelf) instead of plunging straight into abyssal ocean
+            if (forcedOceanBlend > 0.001f)
+            {
+                float straitMaxSlope = Mathf.Lerp(1f, 0.28f, forcedOceanBlend);
+                offshoreSlope = Mathf.Min(offshoreSlope, straitMaxSlope);
+            }
             float openSeabedHeight = -Mathf.Lerp(shelfDepth, deepSeabedDepth, offshoreSlope);
             float baseWaterHeight = cliffBlend > 0.001f
                 ? Mathf.Lerp(openSeabedHeight, Mathf.Min(openSeabedHeight, -coastalCfg.cliffBaseWaterDepth), cliffBlend)
@@ -2513,18 +2523,20 @@ namespace TerraIncognita.World
             float centerZ = 1.5f * tileRadius * (mapHeight - 1) * 0.5f;
             int row = Mathf.RoundToInt(
                 (worldZ + centerZ) / (1.5f * tileRadius));
-            if (row < -2 || row >= mapHeight + 2)
+            if (row < -3 || row >= mapHeight + 3)
                 return 0f;
 
-            float warpScale = tileRadius * (0.35f + isthmusCoastNoiseStrength * 2.0f);
+            // Strong multi-scale organic domain warp breaks up hex-grid symmetry into natural curving straits
+            float effectiveNoise = Mathf.Max(0.18f, isthmusCoastNoiseStrength);
+            float warpScale = tileRadius * (0.65f + effectiveNoise * 2.8f);
             float warpX = 0f;
             float warpZ = 0f;
-            if (isthmusCoastNoiseStrength > 0f && detailNoise != null && coastNoise != null)
+            if (detailNoise != null && coastNoise != null)
             {
                 warpX = ((Noise01(detailNoise, worldX, worldZ) - 0.5f) * 1.15f +
-                         (Noise01(coastNoise, worldX, worldZ) - 0.5f) * 0.75f) * warpScale;
+                         (Noise01(coastNoise, worldX, worldZ) - 0.5f) * 0.95f) * warpScale;
                 warpZ = ((Noise01(detailNoise, worldX + 37.3f, worldZ - 19.7f) - 0.5f) * 1.15f +
-                         (Noise01(coastNoise, worldX - 23.1f, worldZ + 41.9f) - 0.5f) * 0.75f) * warpScale;
+                         (Noise01(coastNoise, worldX - 23.1f, worldZ + 41.9f) - 0.5f) * 0.95f) * warpScale;
             }
 
             float warpedWorldX =
@@ -2535,19 +2547,21 @@ namespace TerraIncognita.World
             int warpedRow = Mathf.RoundToInt(
                 (warpedWorldZ + centerZ) / (1.5f * tileRadius));
 
-            float minDistance = float.MaxValue;
-            bool foundAny = false;
+            // Smooth metaball-style cubic density field instead of flat circular SDF stamps:
+            // eliminates scalloped circular holes and creates continuous organic coastal channels.
             float invTileRadius = 1f / Mathf.Max(0.0001f, tileRadius);
-            int rowMin = Mathf.Max(0, warpedRow - 2);
-            int rowMax = Mathf.Min(mapHeight - 1, warpedRow + 2);
+            const float influenceRadius = 2.35f;
+            float density = 0f;
+            int rowMin = Mathf.Max(0, warpedRow - 3);
+            int rowMax = Mathf.Min(mapHeight - 1, warpedRow + 3);
 
             for (int candidateRow = rowMin; candidateRow <= rowMax; candidateRow++)
             {
                 float columnOffset = candidateRow % 2 == 0 ? 0f : 0.5f;
                 int nearestColumn = Mathf.RoundToInt(
                     centerX / (Mathf.Sqrt(3f) * tileRadius) - columnOffset);
-                for (int columnOffsetIndex = -2;
-                     columnOffsetIndex <= 2;
+                for (int columnOffsetIndex = -3;
+                     columnOffsetIndex <= 3;
                      columnOffsetIndex++)
                 {
                     int column = nearestColumn + columnOffsetIndex;
@@ -2559,25 +2573,22 @@ namespace TerraIncognita.World
                     float dx = Mathf.Abs(warpedWorldX - tileCenter.x);
                     dx = Mathf.Min(dx, worldWidth - dx);
                     float dz = warpedWorldZ - tileCenter.z;
-                    float euclideanDistance = Mathf.Sqrt(dx * dx + dz * dz) * invTileRadius;
+                    float dist = Mathf.Sqrt(dx * dx + dz * dz) * invTileRadius;
+                    if (dist >= influenceRadius)
+                        continue;
 
-                    if (!foundAny)
-                    {
-                        minDistance = euclideanDistance;
-                        foundAny = true;
-                    }
-                    else
-                    {
-                        // Smooth-min rounds out junctions between adjacent carved hexes so no blocky corners appear.
-                        minDistance = -SmoothMax(-minDistance, -euclideanDistance, 0.75f);
-                    }
+                    float t = 1f - dist / influenceRadius;
+                    // Smooth cubic kernel (peaks softly at center, tapers smoothly to 0 with zero flat circle rim)
+                    density += t * t * (3f - 2f * t);
                 }
             }
 
-            if (!foundAny)
+            if (density <= 0.0001f)
                 return 0f;
 
-            return 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.95f, 2.35f, minDistance));
+            // Smooth soft-saturation curve: single carved tiles gently form shallow straits,
+            // wider carved corridors blend seamlessly without hard circular edges.
+            return Mathf.SmoothStep(0f, 1f, 1f - Mathf.Exp(-density * 1.45f));
         }
 
         private float GetLandScore(float nx, float ny, float broad, float detail, float coast)

@@ -38,8 +38,13 @@ Material:
     - _FoamNoiseScale: 4.5
     - _FoamSoftness: 0.45
     - _FoamWidth: 0.065
-    - _FresnelPower: 4
-    - _FresnelStrength: 0.32
+    - _FresnelPower: 4.2
+    - _FresnelStrength: 0.34
+    - _LakeFresnelStrength: 0.42
+    - _LakeNormalStrength: 0.1
+    - _LakeSeabedVisibility: 0.15
+    - _LakeSmoothness: 0.9
+    - _LakeSurfaceOpacity: 0.88
     - _MaxOpacity: 0.98
     - _MidDepth: 0.3
     - _MinOpacity: 0.04
@@ -60,7 +65,8 @@ Material:
     - _DeepColor: {r: 0.045, g: 0.145, b: 0.285, a: 1}
     - _FoamColor: {r: 0.91, g: 0.96, b: 0.98, a: 0.62}
     - _FresnelColor: {r: 0.45, g: 0.7, b: 0.86, a: 1}
-    - _LakeColor: {r: 0.1, g: 0.4, b: 0.53, a: 1}
+    - _LakeColor: {r: 0.08, g: 0.34, b: 0.49, a: 1}
+    - _LakeShallowColor: {r: 0.14, g: 0.48, b: 0.58, a: 1}
     - _MidColor: {r: 0.08, g: 0.34, b: 0.5, a: 1}
     - _ShallowColor: {r: 0.18, g: 0.68, b: 0.72, a: 1}
   m_BuildTextureStacks: []

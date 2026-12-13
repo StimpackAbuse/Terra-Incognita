@@ -6,8 +6,16 @@ Shader "TerraIncognita/CoastalOcean"
         _ShallowColor ("Shallow Coastal Color", Color) = (0.18, 0.68, 0.72, 1)
         _MidColor ("Mid Coastal Color", Color) = (0.08, 0.34, 0.50, 1)
         _DeepColor ("Deep Ocean Color", Color) = (0.045, 0.145, 0.285, 1)
-        _LakeColor ("Inland Lake Color", Color) = (0.10, 0.40, 0.53, 1)
+        _LakeShallowColor ("Lake & Inland Sea Bank Color", Color) = (0.14, 0.48, 0.58, 1)
+        _LakeColor ("Lake & Inland Sea Deep Color", Color) = (0.08, 0.34, 0.49, 1)
         _FresnelColor ("Sky Fresnel Tint", Color) = (0.45, 0.70, 0.86, 1)
+
+        [Header(Lake and Landlocked Sea Surface)]
+        _LakeSurfaceOpacity ("Lake Surface Opacity", Range(0.4, 1.0)) = 0.88
+        _LakeSeabedVisibility ("Lake Bank Seabed Hint", Range(0, 1)) = 0.15
+        _LakeSmoothness ("Lake Surface Smoothness", Range(0, 1)) = 0.90
+        _LakeNormalStrength ("Lake Calm Ripple Normal", Range(0, 0.4)) = 0.10
+        _LakeFresnelStrength ("Lake Sky Reflection Strength", Range(0, 1)) = 0.42
 
         [Header(Depth Visibility and Absorption)]
         [KeywordEnum(Auto, SceneDepth, VertexFallback, Hybrid)] _DepthMode ("Depth Source Mode", Float) = 0
@@ -90,8 +98,14 @@ Shader "TerraIncognita/CoastalOcean"
                 half4 _ShallowColor;
                 half4 _MidColor;
                 half4 _DeepColor;
+                half4 _LakeShallowColor;
                 half4 _LakeColor;
                 half4 _FresnelColor;
+                half _LakeSurfaceOpacity;
+                half _LakeSeabedVisibility;
+                half _LakeSmoothness;
+                half _LakeNormalStrength;
+                half _LakeFresnelStrength;
                 half _DepthMode;
                 float _ShallowDepth;
                 float _MidDepth;
@@ -375,37 +389,48 @@ Shader "TerraIncognita/CoastalOcean"
                 half midToDeep = (half)smoothstep(safeShallowDepth * 0.55, safeDeepDepth, organicDepth);
                 midToDeep = midToDeep * midToDeep * (3.0h - 2.0h * midToDeep);
 
-                // Calmer ripples in protected shallow coves & lakes, richer swells & chop in open deep ocean
-                half depthWaveFactor = lerp(0.52h, 1.0h, midToDeep) * (1.0h - lakeMask * 0.35h);
-                half3 normalWS = normalize(baseNormal + half3(-waveSample.y * _NormalStrength * depthWaveFactor, 0.0h, -waveSample.z * _NormalStrength * depthWaveFactor));
+                // Calmer sheltered ripples on lakes/landlocked seas, richer swells & chop in open deep ocean
+                half oceanNormalAmp = _NormalStrength * lerp(0.52h, 1.0h, midToDeep);
+                half effectiveNormalAmp = lerp(oceanNormalAmp, _LakeNormalStrength, lakeMask);
+                half3 normalWS = normalize(baseNormal + half3(-waveSample.y * effectiveNormalAmp, 0.0h, -waveSample.z * effectiveNormalAmp));
 
                 half3 oceanVolumeColor = lerp(_ShallowColor.rgb, _MidColor.rgb, shallowToMid);
                 oceanVolumeColor = lerp(oceanVolumeColor, _DeepColor.rgb, midToDeep);
 
-                // Inland lakes share shallow transparency while tinting to lake color
-                half3 lakeVolumeColor = lerp(_ShallowColor.rgb * 0.92h, _LakeColor.rgb, smoothstep(0.0h, 0.55h, opticalDepthNorm));
+                // Lakes & landlocked seas use a surface-focused freshwater/inland-sea gradient
+                half lakeDepthFactor = (half)smoothstep(0.0, max(safeShallowDepth * 1.15, 0.04), organicDepth);
+                half3 lakeVolumeColor = lerp(_LakeShallowColor.rgb, _LakeColor.rgb, lakeDepthFactor);
                 half3 waterVolumeColor = lerp(oceanVolumeColor, lakeVolumeColor, lakeMask);
 
                 // Subtle crest highlight / trough darkening (clean wave-aligned shading, never blotchy noise)
                 half crestFactor = smoothstep(-0.25h, 0.65h, waveHeight);
-                waterVolumeColor *= lerp(1.0h - _RippleStrength * 0.65h, 1.0h + _RippleStrength * 0.85h, crestFactor);
+                half effectiveRippleAlbedo = _RippleStrength * lerp(1.0h, 0.55h, lakeMask);
+                waterVolumeColor *= lerp(1.0h - effectiveRippleAlbedo * 0.65h, 1.0h + effectiveRippleAlbedo * 0.85h, crestFactor);
 
                 // 4. Underwater refraction & seabed visibility via URP _CameraOpaqueTexture (with alpha fallback)
                 half3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
                 half ndotv = saturate(dot(normalWS, viewDirWS));
-                half fresnel = pow(1.0h - ndotv, _FresnelPower) * _FresnelStrength;
+                half effectiveFresnelStrength = lerp(_FresnelStrength, _LakeFresnelStrength, lakeMask);
+                half fresnel = pow(1.0h - ndotv, _FresnelPower) * effectiveFresnelStrength;
 
                 half shoreFade = (half)smoothstep(0.0, safeShallowDepth * 0.35, waterDepth);
                 half visibilityDepthFactor = (1.0h - absorption) * _ShallowVisibility;
-                half waterOpacity = saturate(lerp(_MinOpacity, _MaxOpacity, saturate(1.0h - visibilityDepthFactor + fresnel * 0.55h)));
-                waterOpacity *= lerp(0.35h, 1.0h, shoreFade);
+                half oceanOpacity = saturate(lerp(_MinOpacity, _MaxOpacity, saturate(1.0h - visibilityDepthFactor + fresnel * 0.55h)));
+                oceanOpacity *= lerp(0.35h, 1.0h, shoreFade);
+
+                // Surface-focused opacity for lakes & landlocked seas: clearly readable water with only a subtle bank hint
+                half lakeBankFade = (half)smoothstep(0.0, max(0.008, safeShallowDepth * 0.14), waterDepth);
+                half lakeBaseOpacity = lerp(_LakeSurfaceOpacity * (1.0h - _LakeSeabedVisibility * 0.55h), _LakeSurfaceOpacity, lakeDepthFactor);
+                half lakeOpacity = saturate(lakeBaseOpacity + fresnel * 0.35h) * lerp(0.55h, 1.0h, lakeBankFade);
+
+                half waterOpacity = lerp(oceanOpacity, lakeOpacity, lakeMask);
 
                 half3 refractedSeabed = waterVolumeColor;
                 bool useOpaqueRefraction = (_UseSceneColorRefraction > 0.5h) && hasSceneDepth;
 
                 if (useOpaqueRefraction)
                 {
-                    half refractionMask = saturate((half)(waterDepth / max(safeShallowDepth * 0.65, 0.01))) * (1.0h - midToDeep * 0.72h);
+                    half refractionMask = saturate((half)(waterDepth / max(safeShallowDepth * 0.65, 0.01))) * (1.0h - midToDeep * 0.72h) * (1.0h - lakeMask * 0.75h);
                     float2 refractOffset = float2(waveSample.y, waveSample.z) * (_RefractionStrength * refractionMask * 0.12);
                     float2 refractedUV = saturate(screenUV + refractOffset);
 
@@ -424,11 +449,11 @@ Shader "TerraIncognita/CoastalOcean"
                     {
                         float causticTime = _Time.y * _CausticsSpeed;
                         half caustics = SampleShallowCaustics(seabedPosWS.xz, causticTime, _CausticsScale);
-                        half causticMask = (1.0h - shallowToMid) * shoreFade * (1.0h - lakeMask * 0.25h);
+                        half causticMask = (1.0h - shallowToMid) * shoreFade * (1.0h - lakeMask * 0.85h);
                         refractedSeabed += _ShallowColor.rgb * caustics * (_CausticsStrength * causticMask);
                     }
 
-                    half3 seabedTint = lerp(half3(1.0h, 1.0h, 1.0h), _ShallowColor.rgb * 1.15h, saturate(shallowToMid * 0.65h + 0.15h));
+                    half3 seabedTint = lerp(half3(1.0h, 1.0h, 1.0h), lerp(_ShallowColor.rgb, _LakeShallowColor.rgb, lakeMask) * 1.12h, saturate(shallowToMid * 0.65h + 0.15h));
                     refractedSeabed *= seabedTint;
                 }
 
@@ -438,17 +463,21 @@ Shader "TerraIncognita/CoastalOcean"
                 float foamBreakup = PeriodicGradientNoise(posXZ + float2(-t * 0.11, t * 0.19) + float2(31.7, -14.2), foamFreq * 2.1);
                 float foamWave = sin((waterDepth / max(_FoamWidth, 0.01)) * 5.2 - t * 2.1 + foamNoise * 4.2) * 0.5 + 0.5;
 
-                float effectiveFoamWidth = max(0.005, _FoamWidth * (1.0 + cliffProx * _CliffFoamBoost * 0.75) * (1.0 - lakeMask * 0.35));
+                // Keep shoreline foam delicate and tight to the waterline so shallow seabed stays crisp & readable
+                float clampedFoamWidth = min(_FoamWidth, max(0.065, safeShallowDepth * 0.55));
+                float effectiveFoamWidth = max(0.005, clampedFoamWidth * (1.0 + cliffProx * _CliffFoamBoost * 0.65) * (1.0 - lakeMask * 0.45));
                 half foamSoft = max(_FoamSoftness, 0.05h);
 
-                half contactFoam = 1.0h - (half)smoothstep(0.0, effectiveFoamWidth * lerp(0.35, 0.75, foamSoft), waterDepth);
-                contactFoam *= smoothstep(0.28h, 0.78h, (half)(foamNoise * 0.65 + foamBreakup * 0.35));
+                half contactFoam = 1.0h - (half)smoothstep(0.0, effectiveFoamWidth * lerp(0.28, 0.58, foamSoft), waterDepth);
+                contactFoam *= smoothstep(0.34h, 0.82h, (half)(foamNoise * 0.62 + foamBreakup * 0.38));
 
-                half surfBand = (1.0h - (half)smoothstep(effectiveFoamWidth * 0.25, effectiveFoamWidth * 1.35, waterDepth)) *
-                                (half)smoothstep(0.0, effectiveFoamWidth * 0.22, waterDepth) *
-                                smoothstep(0.42h, 0.88h, (half)(foamWave * 0.58 + foamNoise * 0.42));
+                half surfBand = (1.0h - (half)smoothstep(effectiveFoamWidth * 0.20, effectiveFoamWidth * 1.05, waterDepth)) *
+                                (half)smoothstep(0.0, effectiveFoamWidth * 0.18, waterDepth) *
+                                smoothstep(0.48h, 0.90h, (half)(foamWave * 0.58 + foamNoise * 0.42));
 
-                half foamIntensity = saturate(contactFoam * 0.72h + surfBand * (0.38h + cliffProx * _CliffFoamBoost * 0.48h));
+                half foamIntensity = saturate(contactFoam * 0.58h + surfBand * (0.28h + cliffProx * _CliffFoamBoost * 0.45h));
+                // Keep lakes & landlocked seas calm with restrained bank foam instead of ocean surf
+                foamIntensity *= lerp(1.0h, 0.32h, lakeMask);
                 foamIntensity *= 1.0h - riverMouthMask * 0.85h;
                 foamIntensity *= _FoamColor.a;
 
@@ -472,7 +501,8 @@ Shader "TerraIncognita/CoastalOcean"
                 surfaceData.albedo = surfaceAlbedo;
                 surfaceData.metallic = 0.02h;
                 surfaceData.specular = half3(0.26h, 0.26h, 0.26h);
-                surfaceData.smoothness = lerp(_Smoothness, 0.16h, foamIntensity);
+                half baseSmoothness = lerp(_Smoothness, _LakeSmoothness, lakeMask);
+                surfaceData.smoothness = lerp(baseSmoothness, 0.16h, foamIntensity);
                 surfaceData.normalTS = half3(0, 0, 1);
                 surfaceData.occlusion = 1.0h;
                 surfaceData.emission = half3(0, 0, 0);

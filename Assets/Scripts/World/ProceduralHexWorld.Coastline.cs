@@ -735,6 +735,7 @@ namespace TerraIncognita.World
             bool hasValidShallow = (cfg.shallowWaterColor.r + cfg.shallowWaterColor.g + cfg.shallowWaterColor.b) > 0.001f;
             bool hasValidMid = (cfg.midOceanColor.r + cfg.midOceanColor.g + cfg.midOceanColor.b) > 0.001f;
             bool hasValidDeep = (cfg.deepOceanColor.r + cfg.deepOceanColor.g + cfg.deepOceanColor.b) > 0.001f;
+            bool hasValidLakeShallow = (cfg.lakeShallowColor.r + cfg.lakeShallowColor.g + cfg.lakeShallowColor.b) > 0.001f;
             bool hasValidLake = (cfg.lakeWaterColor.r + cfg.lakeWaterColor.g + cfg.lakeWaterColor.b) > 0.001f;
             bool hasValidFresnel = (cfg.waterFresnelColor.r + cfg.waterFresnelColor.g + cfg.waterFresnelColor.b) > 0.001f;
             bool hasValidFoam = (cfg.shorelineFoamColor.r + cfg.shorelineFoamColor.g + cfg.shorelineFoamColor.b) > 0.001f;
@@ -742,7 +743,8 @@ namespace TerraIncognita.World
             Color safeShallow = hasValidShallow ? cfg.shallowWaterColor : new Color(0.18f, 0.68f, 0.72f, 1f);
             Color safeMid = hasValidMid ? cfg.midOceanColor : new Color(0.08f, 0.34f, 0.50f, 1f);
             Color safeDeep = hasValidDeep ? cfg.deepOceanColor : new Color(0.045f, 0.145f, 0.285f, 1f);
-            Color safeLake = hasValidLake ? cfg.lakeWaterColor : new Color(0.10f, 0.40f, 0.53f, 1f);
+            Color safeLakeShallow = hasValidLakeShallow ? cfg.lakeShallowColor : new Color(0.14f, 0.48f, 0.58f, 1f);
+            Color safeLake = hasValidLake ? cfg.lakeWaterColor : new Color(0.08f, 0.34f, 0.49f, 1f);
             Color safeFresnel = hasValidFresnel ? cfg.waterFresnelColor : new Color(0.45f, 0.70f, 0.86f, 1f);
             Color safeFoam = hasValidFoam ? cfg.shorelineFoamColor : new Color(0.91f, 0.96f, 0.98f, 0.62f);
 
@@ -774,15 +776,27 @@ namespace TerraIncognita.World
             float safeFresnelPower = cfg.waterFresnelPower > 0.1f ? cfg.waterFresnelPower : 4.2f;
             float safeFresnelStrength = cfg.waterMaxOpacity > 0.01f ? Mathf.Clamp01(cfg.waterFresnelStrength) : 0.34f;
             bool useRefraction = cfg.waterMaxOpacity > 0.01f ? cfg.useSceneColorRefraction : true;
+            float safeLakeSurfaceOpacity = cfg.lakeSurfaceOpacity > 0.01f ? Mathf.Clamp(cfg.lakeSurfaceOpacity, 0.4f, 1f) : 0.88f;
+            float safeLakeSeabedVisibility = cfg.lakeSurfaceOpacity > 0.01f ? Mathf.Clamp01(cfg.lakeSeabedVisibility) : 0.15f;
+            float safeLakeSmoothness = cfg.lakeSmoothness > 0.01f ? Mathf.Clamp01(cfg.lakeSmoothness) : 0.90f;
+            float safeLakeNormalStrength = cfg.lakeSurfaceOpacity > 0.01f ? Mathf.Clamp(cfg.lakeNormalStrength, 0f, 0.4f) : 0.10f;
+            float safeLakeFresnelStrength = cfg.lakeSurfaceOpacity > 0.01f ? Mathf.Clamp01(cfg.lakeFresnelStrength) : 0.42f;
             int renderQueue = cfg.oceanRenderQueue >= 2450 ? Mathf.Clamp(cfg.oceanRenderQueue, 2450, 3500) : 2980;
 
             material.renderQueue = renderQueue;
             material.SetColor("_DeepColor", safeDeep);
             material.SetColor("_MidColor", safeMid);
             material.SetColor("_ShallowColor", safeShallow);
+            material.SetColor("_LakeShallowColor", safeLakeShallow);
             material.SetColor("_LakeColor", safeLake);
             material.SetColor("_FresnelColor", safeFresnel);
             material.SetColor("_FoamColor", safeFoam);
+
+            material.SetFloat("_LakeSurfaceOpacity", safeLakeSurfaceOpacity);
+            material.SetFloat("_LakeSeabedVisibility", safeLakeSeabedVisibility);
+            material.SetFloat("_LakeSmoothness", safeLakeSmoothness);
+            material.SetFloat("_LakeNormalStrength", safeLakeNormalStrength);
+            material.SetFloat("_LakeFresnelStrength", safeLakeFresnelStrength);
 
             material.SetFloat("_DepthMode", (float)cfg.waterDepthSourceMode);
             material.SetFloat("_ShallowDepth", safeShallowDepth);

@@ -7,6 +7,8 @@ Shader "TerraIncognita/PrototypeTerrain"
         _SandColor ("Sand Texture Tint", Color) = (1, 1, 1, 1)
         _RiverColor ("Riverbank Texture Tint", Color) = (1, 1, 1, 1)
         _SnowColor ("Snow Texture Tint", Color) = (1, 1, 1, 1)
+        _SeabedColor ("Shallow Seabed Tint", Color) = (0.78, 0.90, 0.88, 1)
+        _SeabedDeepColor ("Deep Seabed Tint", Color) = (0.20, 0.40, 0.48, 1)
         [NoScaleOffset] _GrasslandTex ("Grassland", 2D) = "white" {}
         [NoScaleOffset] _PlainsTex ("Plains", 2D) = "white" {}
         [NoScaleOffset] _DesertTex ("Desert", 2D) = "white" {}
@@ -22,7 +24,14 @@ Shader "TerraIncognita/PrototypeTerrain"
         [NoScaleOffset] _SnowTex ("Snow", 2D) = "white" {}
         [NoScaleOffset] _SandCoastTex ("Sand / Coast", 2D) = "white" {}
         [NoScaleOffset] _WetRiverbankTex ("Wet Riverbank", 2D) = "white" {}
+        [NoScaleOffset] _SeabedTex ("Underwater Seabed", 2D) = "white" {}
         _BiomeTextureScale ("Biome Texture World Scale", Float) = 0.08
+        _SeabedTextureScale ("Seabed Texture World Scale", Float) = 0.14
+        _SeabedTransitionHeight ("Seabed Waterline Height", Float) = 0.0
+        _SeabedTransitionWidth ("Seabed Waterline Blend Width", Range(0.005, 0.25)) = 0.032
+        _SeabedDepthFade ("Seabed Depth Darkening Distance", Range(0.05, 1.5)) = 0.34
+        _WetShoreHeight ("Wet Shoreline Band Height", Range(0.01, 0.25)) = 0.065
+        _WetShoreDarken ("Wet Shoreline Darkening", Range(0, 0.65)) = 0.32
         _BiomeBlendWidth ("Biome Blend Width", Range(0.01, 0.5)) = 0.22
         _ClimateBiomeBlendWidth ("Climate Biome Gradient Width", Range(0.1, 0.8)) = 0.22
         _BiomeBoundaryNoiseScale ("Biome Boundary Noise Scale", Float) = 24
@@ -116,6 +125,7 @@ Shader "TerraIncognita/PrototypeTerrain"
             TEXTURE2D(_SnowTex);
             TEXTURE2D(_SandCoastTex);
             TEXTURE2D(_WetRiverbankTex);
+            TEXTURE2D(_SeabedTex);
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _Level1Color;
@@ -123,7 +133,15 @@ Shader "TerraIncognita/PrototypeTerrain"
                 half4 _SandColor;
                 half4 _RiverColor;
                 half4 _SnowColor;
+                half4 _SeabedColor;
+                half4 _SeabedDeepColor;
                 float _BiomeTextureScale;
+                float _SeabedTextureScale;
+                float _SeabedTransitionHeight;
+                float _SeabedTransitionWidth;
+                float _SeabedDepthFade;
+                float _WetShoreHeight;
+                half _WetShoreDarken;
                 half _BiomeBlendWidth;
                 half _ClimateBiomeBlendWidth;
                 float _BiomeBoundaryNoiseScale;
@@ -579,6 +597,35 @@ Shader "TerraIncognita/PrototypeTerrain"
                         albedo = lerp(albedo, cliffAlbedo, coastalCliffFace);
                         smoothness = lerp(smoothness, lerp(0.16h, 0.52h, wetCliffBand), coastalCliffFace);
                         occlusion = lerp(occlusion, lerp(0.62h, 1.0h, fissureAO), coastalCliffFace);
+                    }
+
+                    // Crisp wet shoreline darkening just above sea level (clearly separates dry land from water)
+                    float heightAboveSea = input.positionWS.y - _SeabedTransitionHeight;
+                    half wetShoreBand = (1.0h - (half)smoothstep(0.0, max(0.01, _WetShoreHeight), heightAboveSea)) *
+                                        (half)smoothstep(-0.02, 0.01, heightAboveSea) *
+                                        (1.0h - coastalCliffFace);
+                    albedo *= lerp(1.0h, 1.0h - _WetShoreDarken, wetShoreBand);
+                    smoothness = lerp(smoothness, max(smoothness, 0.48h), wetShoreBand);
+
+                    // Dedicated underwater seabed texture below sea level (y < _SeabedTransitionHeight)
+                    half seabedBlendWidth = max(0.005h, (half)_SeabedTransitionWidth);
+                    half underwaterMask = 1.0h - (half)smoothstep(-seabedBlendWidth, seabedBlendWidth * 0.35h, heightAboveSea);
+                    if (underwaterMask > 0.001h)
+                    {
+                        float seabedScale = max(_SeabedTextureScale, 0.005);
+                        float2 seabedUv = float2(
+                            frac(input.positionWS.x / max(_WorldWidth, 1.0)) *
+                                max(round(_WorldWidth * seabedScale), 1.0),
+                            input.positionWS.z * seabedScale);
+                        half3 seabedTex = SampleBiomeTexture(
+                            TEXTURE2D_ARGS(_SeabedTex, sampler_GrasslandTex),
+                            seabedUv,
+                            macroNoise);
+                        half seabedDepthRatio = (half)saturate(-heightAboveSea / max(0.05, _SeabedDepthFade));
+                        half3 seabedTint = lerp(_SeabedColor.rgb, _SeabedDeepColor.rgb, smoothstep(0.0h, 1.0h, seabedDepthRatio));
+                        half3 seabedAlbedo = seabedTex * seabedTint * max(0.62h, 1.0h + (half)detailVariation * 0.85h);
+                        albedo = lerp(albedo, seabedAlbedo, underwaterMask);
+                        smoothness = lerp(smoothness, lerp(0.45h, 0.25h, seabedDepthRatio), underwaterMask);
                     }
 
                     if (_ContourStrength > 0.001h && _ContourInterval > 0.01)
