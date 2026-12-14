@@ -2399,13 +2399,13 @@ namespace TerraIncognita.World
                 // which previously capped cliffBlend at 0.65 and leaked a 35% flat land bench in front of cliffs.
                 if (features.CoastalCliff > 0.001f)
                 {
-                    cliffBlend = SmoothStep01(0.05f, 0.48f, features.CoastalCliff);
+                    cliffBlend = SmoothStep01(0.05f, 0.50f, features.CoastalCliff);
                 }
 
                 float plungeMask = Mathf.Max(features.CoastalCliff, features.CoastalCliffOffshore);
                 if (plungeMask > 0.001f)
                 {
-                    cliffPlungeBlend = SmoothStep01(0.04f, 0.32f, plungeMask);
+                    cliffPlungeBlend = SmoothStep01(0.05f, 0.32f, plungeMask);
                 }
 
                 if (features.CoastalHighland > 0.001f)
@@ -2413,7 +2413,7 @@ namespace TerraIncognita.World
                     float inlandGate = SmoothStep01(-0.05f * tileRadius, 0.35f * tileRadius, signedShoreDist);
                     if (cliffBlend > 0.001f && steepLandBlend < 0.999f)
                         inlandGate *= steepLandBlend;
-                    inlandShelfBlend = SmoothStep01(0.02f, 0.88f, features.CoastalHighland) * inlandGate;
+                    inlandShelfBlend = Mathf.Pow(Mathf.Clamp01(features.CoastalHighland), 0.85f) * inlandGate;
                 }
 
                 landBlend = steepLandBlend < nonCliffLandBlend

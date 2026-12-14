@@ -40,8 +40,8 @@ namespace TerraIncognita.World
         [Tooltip("Probability that a candidate coastal cliff stretch actually spawns cliffs, leaving other stretches as gentle beaches or grassy shores.")]
         [Range(0f, 1f)] public float cliffStretchProbability = 0.88f;
 
-        [Tooltip("Minimum contiguous shoreline tiles for a cliff stretch (prevents isolated 1-tile cliff speckles).")]
-        [Range(1, 12)] public int minCliffStretchLengthTiles = 2;
+        [Tooltip("Minimum contiguous shoreline tiles for a cliff stretch (prevents isolated 1-3 tile cliff warts/pimples).")]
+        [Range(3, 12)] public int minCliffStretchLengthTiles = 4;
 
         [Tooltip("Maximum contiguous shoreline tiles in a single unbroken cliff stretch so beaches remain interspersed.")]
         [Range(2, 24)] public int maxCliffStretchLengthTiles = 14;
@@ -51,6 +51,12 @@ namespace TerraIncognita.World
 
         [Tooltip("Minimum fraction of each landmass's coastline kept cliff-free when Ensure Island Beach Access is enabled.")]
         [Range(0.05f, 0.8f)] public float minWalkableCoastFraction = 0.22f;
+
+        [Tooltip("Minimum total land tiles required on a landmass/island before coastal cliffs are allowed to spawn on it (prevents small cliff-ringed islands).")]
+        [Range(1, 60)] public int minLandmassTilesForCliffs = 14;
+
+        [Tooltip("Minimum non-coastal interior land tiles required on an island before coastal cliffs can spawn (prevents thin islands from turning into cliff pillars).")]
+        [Range(0, 15)] public int minInteriorTilesForCliffs = 2;
 
         [Tooltip("Keep coastal cliffs away from river mouths so estuaries widen smoothly into the sea.")]
         public bool excludeNearRiverMouths = true;
@@ -88,19 +94,19 @@ namespace TerraIncognita.World
 
         [Header("Coastal Cliff Inland Highland Shelf")]
         [Tooltip("How many hex tiles inland the elevated coastal highland extends behind a cliff rim before tapering down into the interior.")]
-        [Range(1, 10)] public int cliffInlandExtentTiles = 4;
+        [Range(2, 10)] public int cliffInlandExtentTiles = 5;
 
         [Tooltip("How many hex tiles inland stay near full cliff rim elevation as a broad headland tableland before the gentle inland downslope begins.")]
-        [Range(0f, 5f)] public float cliffInlandPlateauTiles = 1.6f;
+        [Range(0f, 5f)] public float cliffInlandPlateauTiles = 0.9f;
 
         [Tooltip("Organic noise variation in how far the coastal highland stretches inland so boundaries undulate naturally.")]
-        [Range(0f, 0.7f)] public float cliffInlandNoiseVariation = 0.35f;
+        [Range(0f, 0.7f)] public float cliffInlandNoiseVariation = 0.30f;
 
         [Tooltip("Shape of the gentle inland back-slope from the headland plateau down to interior plains (higher = broader plateau with softer toe).")]
-        [Range(0.5f, 2.5f)] public float cliffInlandSlopeExponent = 1.25f;
+        [Range(0.5f, 2.5f)] public float cliffInlandSlopeExponent = 1.15f;
 
         [Tooltip("Number of smoothing passes applied to the inland coastal highland mask for broad, rolling transitions.")]
-        [Range(0, 4)] public int cliffInlandSmoothingPasses = 2;
+        [Range(0, 5)] public int cliffInlandSmoothingPasses = 3;
 
         [Header("Coastal Cliff Contour Smoothing")]
         [Tooltip("Automatically orient terrain quad diagonals along the local elevation contour to eliminate diagonal sawtooth/stair-step edges.")]

@@ -319,15 +319,28 @@ namespace TerraIncognita.World
                 }
             }
 
-            // 1. Score all eligible open-ocean coastal land tiles
+            // Precompute solid-land distance to water (treating barely-emergent sandbar bridges as water)
+            // and require genuine inland hinterland backing so small islands, sandspit tips, narrow
+            // peninsula arms, and thin coastal necks never spawn abnormal cliff pillars or warts.
+            bool uninitIslandLimits = cfg.minLandmassTilesForCliffs <= 0;
+            int minLandmassTiles = uninitIslandLimits ? 18 : Mathf.Clamp(cfg.minLandmassTilesForCliffs, 4, 200);
+            int minInteriorTiles = uninitIslandLimits ? 4 : Mathf.Clamp(cfg.minInteriorTilesForCliffs, 1, 50);
+            int[,] distToWater = ComputeSolidLandDistanceToWater();
+            bool[,] landmassAllowsCliffs = ComputeLandmassCliffEligibility(distToWater, minLandmassTiles, minInteriorTiles);
+
+            // 1. Score all eligible open-ocean coastal land tiles backed by real inland hinterland
             var eligible = new List<(Vector2Int Coord, float Score)>();
             var scoreGrid = new float[mapWidth, mapHeight];
             var eligibleGrid = new bool[mapWidth, mapHeight];
+            bool requireDeepHinterland = mapType != ProceduralHexMapType.Archipelago;
 
             for (int r = 0; r < mapHeight; r++)
             {
                 for (int c = 0; c < mapWidth; c++)
                 {
+                    if (!landmassAllowsCliffs[c, r] || distToWater[c, r] != 1)
+                        continue;
+
                     HexTile tile = tiles[c, r];
                     if (!tile.IsLand || tile.IsGlacier || tile.HasRiver ||
                         tile.Terrain == ProceduralHexTerrain.CanyonPass)
@@ -345,6 +358,12 @@ namespace TerraIncognita.World
                     if (!HasAdjacentOpenOcean(c, r, out int openOceanCount))
                         continue;
 
+                    // Exclude 1-tile-wide peninsula tips surrounded by ocean on 5+ sides, and require
+                    // reaching interior land (dist >= 2) within 2 hops (keeps convex capes on continents
+                    // unbroken while excluding thin 1-2 tile peninsula arms, spits, and small islands).
+                    if (openOceanCount > 4 || !ReachesInteriorWithinTwoHops(c, r, distToWater))
+                        continue;
+
                     Vector3 center = GetTileCenter(c, r, 0f);
                     if (cfg.excludeNearRiverMouths && IsNearRiverMouth(center.x, center.z, riverExclWorld))
                         continue;
@@ -354,12 +373,11 @@ namespace TerraIncognita.World
 
                     float noiseVal = Noise01(cliffNoise, center.x, center.z);
                     float headlandBonus = openOceanCount >= cfg.minAdjacentOpenOceanForHeadland
-                        ? Mathf.InverseLerp(cfg.minAdjacentOpenOceanForHeadland - 1f, 4f, openOceanCount)
+                        ? Mathf.InverseLerp(Mathf.Min(2f, cfg.minAdjacentOpenOceanForHeadland - 1f), 4f, openOceanCount)
                         : 0f;
                     float score = Mathf.Clamp01(
-                        noiseVal * (1f - cfg.headlandAffinity * 0.45f) +
-                        headlandBonus * (cfg.headlandAffinity * 0.55f) +
-                        (openOceanCount >= 3 ? 0.08f * cfg.headlandAffinity : 0f));
+                        noiseVal * (1f - cfg.headlandAffinity * 0.40f) +
+                        headlandBonus * (cfg.headlandAffinity * 0.45f));
 
                     scoreGrid[c, r] = score;
                     eligibleGrid[c, r] = true;
@@ -370,15 +388,15 @@ namespace TerraIncognita.World
             if (eligible.Count == 0)
                 return;
 
-            // 2. Grow cohesive coastal cliff stretches seeded at high-scoring headlands/coasts
-            //    so actual coverage tracks cliffTargetCoverage predictably without losing tiles to fragmentation
+            // 2. Grow cohesive coastal cliff stretches along a single continuous shoreline
+            //    (sharing a common open-ocean neighbor so stretches never jump across narrow peninsula necks)
             eligible.Sort((a, b) => b.Score.CompareTo(a.Score));
 
             int targetCliffTiles = Mathf.Clamp(
                 Mathf.RoundToInt(eligible.Count * Mathf.Clamp01(cfg.cliffTargetCoverage)),
                 0,
                 eligible.Count);
-            int minLen = Mathf.Max(1, cfg.minCliffStretchLengthTiles);
+            int minLen = Mathf.Max(3, cfg.minCliffStretchLengthTiles);
             int maxLen = Mathf.Max(minLen, cfg.maxCliffStretchLengthTiles);
 
             var selectedGrid = new bool[mapWidth, mapHeight];
@@ -403,7 +421,7 @@ namespace TerraIncognita.World
                     desiredLen = Mathf.Min(desiredLen, remainingBudget);
                 }
 
-                // Grow a contiguous coastal stretch along highest-scoring adjacent eligible coastal tiles
+                // Grow a contiguous coastal stretch strictly along the SAME shoreline
                 var stretch = new List<Vector2Int>(desiredLen) { seedCoord };
                 var stretchVisited = new HashSet<Vector2Int> { seedCoord };
                 var frontier = new List<Vector2Int>();
@@ -414,8 +432,13 @@ namespace TerraIncognita.World
                     for (int nIdx = 0; nIdx < neighbors.Count; nIdx++)
                     {
                         Vector2Int n = neighbors[nIdx];
-                        if (eligibleGrid[n.x, n.y] && !consumedGrid[n.x, n.y] && stretchVisited.Add(n))
+                        if (eligibleGrid[n.x, n.y] &&
+                            !consumedGrid[n.x, n.y] &&
+                            SharesCommonOpenOceanNeighbor(tileCoord, n) &&
+                            stretchVisited.Add(n))
+                        {
                             frontier.Add(n);
+                        }
                     }
                 }
 
@@ -444,8 +467,12 @@ namespace TerraIncognita.World
                 for (int k = 0; k < stretch.Count; k++)
                     consumedGrid[stretch[k].x, stretch[k].y] = true;
 
-                if (!spawnCliff || stretch.Count < minLen)
+                if (!spawnCliff ||
+                    stretch.Count < minLen ||
+                    !DoesStretchHaveHinterlandBacking(stretch, distToWater, requireDeepHinterland))
+                {
                     continue;
+                }
 
                 // Leave a 1-tile beach buffer around finished stretches when possible so cliffs stay distinct
                 for (int k = 0; k < stretch.Count; k++)
@@ -456,13 +483,22 @@ namespace TerraIncognita.World
                 }
             }
 
-            // 3. Guarantee every landmass/island retains walkable non-cliff beach access
+            // 3. Guarantee every landmass/island retains broad contiguous walkable beach access,
+            //    then prune any short (< minLen) cliff speckles globally across the map.
             if (cfg.ensureIslandBeachAccess)
             {
-                EnforceIslandBeachAccess(selectedGrid, scoreGrid, cfg.minWalkableCoastFraction);
+                EnforceIslandBeachAccess(
+                    selectedGrid,
+                    scoreGrid,
+                    cfg.minWalkableCoastFraction,
+                    minLandmassTiles,
+                    minLen);
             }
+            PruneGlobalShortCliffStretches(selectedGrid, minLen);
 
-            // 4. Write smooth cliff mask (without overwriting underlying biome Terrain type)
+            // 4. Write smooth cliff mask with 2-tile along-coast end tapering so cliff stretches
+            //    ramp gracefully into adjacent beaches instead of forming 90-degree boxy side-walls.
+            var isTerminalCliffEnd = new bool[mapWidth, mapHeight];
             for (int r = 0; r < mapHeight; r++)
             {
                 for (int c = 0; c < mapWidth; c++)
@@ -470,7 +506,35 @@ namespace TerraIncognita.World
                     if (!selectedGrid[c, r])
                         continue;
 
-                    float strength = Mathf.Lerp(0.72f, 1f, Mathf.SmoothStep(0.15f, 0.95f, scoreGrid[c, r]));
+                    List<Vector2Int> nbs = GetNeighbors(c, r);
+                    int sameCoastCliffNeighbors = 0;
+                    bool bordersOpenShore = false;
+                    for (int i = 0; i < nbs.Count; i++)
+                    {
+                        Vector2Int n = nbs[i];
+                        if (!tiles[n.x, n.y].IsLand || !SharesCommonOpenOceanNeighbor(new Vector2Int(c, r), n))
+                            continue;
+
+                        if (selectedGrid[n.x, n.y])
+                            sameCoastCliffNeighbors++;
+                        else if (HasAdjacentOpenOcean(n.x, n.y, out _))
+                            bordersOpenShore = true;
+                    }
+
+                    if (bordersOpenShore || sameCoastCliffNeighbors <= 1)
+                        isTerminalCliffEnd[c, r] = true;
+                }
+            }
+
+            for (int r = 0; r < mapHeight; r++)
+            {
+                for (int c = 0; c < mapWidth; c++)
+                {
+                    if (!selectedGrid[c, r])
+                        continue;
+
+                    float endTaper = isTerminalCliffEnd[c, r] ? 0.68f : 1f;
+                    float strength = Mathf.Lerp(0.76f, 1f, Mathf.SmoothStep(0.15f, 0.95f, scoreGrid[c, r])) * endTaper;
                     coastalCliffMask[c, r] = strength;
                     coastalCliffTileCount++;
                 }
@@ -572,40 +636,70 @@ namespace TerraIncognita.World
             else
                 Array.Clear(coastalHighlandMask, 0, coastalHighlandMask.Length);
 
-            if (coastalCliffOffshoreMask == null)
-                coastalCliffOffshoreMask = new float[mapWidth, mapHeight];
-            else
-                Array.Clear(coastalCliffOffshoreMask, 0, coastalCliffOffshoreMask.Length);
-
             // Guard against zero-initialized fields when upgrading an existing open scene
             bool uninitialized = cfg.cliffInlandExtentTiles <= 0;
-            float extentTiles = uninitialized ? 4f : Mathf.Clamp(cfg.cliffInlandExtentTiles, 1, 10);
-            float plateauTiles = uninitialized ? 1.6f : Mathf.Clamp(cfg.cliffInlandPlateauTiles, 0f, 5f);
-            float noiseVar = uninitialized ? 0.35f : Mathf.Clamp(cfg.cliffInlandNoiseVariation, 0f, 0.7f);
+            float extentTiles = uninitialized ? 5f : Mathf.Clamp(cfg.cliffInlandExtentTiles, 2, 10);
+            float plateauTiles = uninitialized ? 0.9f : Mathf.Clamp(cfg.cliffInlandPlateauTiles, 0f, 5f);
+            float noiseVar = uninitialized ? 0.30f : Mathf.Clamp(cfg.cliffInlandNoiseVariation, 0f, 0.7f);
             float slopeExp = cfg.cliffInlandSlopeExponent > 0.01f
                 ? Mathf.Clamp(cfg.cliffInlandSlopeExponent, 0.5f, 2.5f)
-                : 1.25f;
-            int smoothPasses = uninitialized ? 2 : Mathf.Clamp(cfg.cliffInlandSmoothingPasses, 0, 4);
+                : 1.15f;
+            int smoothPasses = uninitialized ? 3 : Mathf.Clamp(cfg.cliffInlandSmoothingPasses, 0, 5);
 
-            // Mark non-cliff shoreline tiles (beaches and lake shores) so inland highlands
-            // never accidentally raise gentle beaches or lake banks into cliffs.
+            // Mark non-cliff shoreline tiles (beaches and lake shores) and compute 2-ring BFS hop
+            // distance from low shorelines & rivers so highlands taper gently sideways and inland
+            // without forming steep bread-loaf side/back ledges.
             var isNonCliffShoreline = new bool[mapWidth, mapHeight];
+            var distToLowBoundary = new int[mapWidth, mapHeight];
+            var lowQueue = new Queue<Vector2Int>();
+
             for (int r = 0; r < mapHeight; r++)
             {
                 for (int c = 0; c < mapWidth; c++)
                 {
-                    if (!tiles[c, r].IsLand || selectedCliffGrid[c, r])
+                    distToLowBoundary[c, r] = 99;
+                    if (!tiles[c, r].IsLand)
                         continue;
 
-                    List<Vector2Int> neighbors = GetNeighbors(c, r);
-                    for (int i = 0; i < neighbors.Count; i++)
+                    if (!selectedCliffGrid[c, r])
                     {
-                        Vector2Int n = neighbors[i];
-                        if (!tiles[n.x, n.y].IsLand)
+                        List<Vector2Int> neighbors = GetNeighbors(c, r);
+                        for (int i = 0; i < neighbors.Count; i++)
                         {
-                            isNonCliffShoreline[c, r] = true;
-                            break;
+                            Vector2Int n = neighbors[i];
+                            if (!tiles[n.x, n.y].IsLand)
+                            {
+                                isNonCliffShoreline[c, r] = true;
+                                break;
+                            }
                         }
+                    }
+
+                    if (isNonCliffShoreline[c, r] || tiles[c, r].HasRiver)
+                    {
+                        distToLowBoundary[c, r] = 0;
+                        lowQueue.Enqueue(new Vector2Int(c, r));
+                    }
+                }
+            }
+
+            while (lowQueue.Count > 0)
+            {
+                Vector2Int cur = lowQueue.Dequeue();
+                int nextD = distToLowBoundary[cur.x, cur.y] + 1;
+                if (nextD > 3)
+                    continue;
+
+                List<Vector2Int> nbs = GetNeighbors(cur.x, cur.y);
+                for (int i = 0; i < nbs.Count; i++)
+                {
+                    Vector2Int n = nbs[i];
+                    if (!tiles[n.x, n.y].IsLand || selectedCliffGrid[n.x, n.y])
+                        continue;
+                    if (nextD < distToLowBoundary[n.x, n.y])
+                    {
+                        distToLowBoundary[n.x, n.y] = nextD;
+                        lowQueue.Enqueue(n);
                     }
                 }
             }
@@ -704,10 +798,10 @@ namespace TerraIncognita.World
                     float noiseSample = cliffNoise != null
                         ? Noise01(cliffNoise, center.x * 0.85f + 17.3f, center.z * 0.85f - 11.7f)
                         : 0.5f;
-                    float localExtent = Mathf.Max(1.2f, extentTiles * (1f + (noiseSample - 0.5f) * 2f * noiseVar));
+                    float localExtent = Mathf.Max(3.0f, extentTiles * (1f + (noiseSample - 0.5f) * 2f * noiseVar));
                     float localPlateau = Mathf.Min(
                         plateauTiles * (1f + (noiseSample - 0.5f) * noiseVar),
-                        localExtent * 0.65f);
+                        localExtent * 0.38f);
 
                     if (d >= localExtent)
                         continue;
@@ -719,32 +813,24 @@ namespace TerraIncognita.World
                     }
                     else
                     {
-                        float falloffT = Mathf.Clamp01((d - localPlateau) / Mathf.Max(0.25f, localExtent - localPlateau));
+                        float falloffT = Mathf.Clamp01((d - localPlateau) / Mathf.Max(0.5f, localExtent - localPlateau));
                         float smoothFalloff = 1f - falloffT * falloffT * (3f - 2f * falloffT);
                         profile = Mathf.Pow(smoothFalloff, slopeExp);
                     }
 
                     float attenuation = 1f;
-                    bool adjRiver = false;
-                    bool adjBeach = false;
-                    List<Vector2Int> neighbors = GetNeighbors(c, r);
-                    for (int i = 0; i < neighbors.Count; i++)
-                    {
-                        Vector2Int n = neighbors[i];
-                        if (tiles[n.x, n.y].HasRiver)
-                            adjRiver = true;
-                        if (isNonCliffShoreline[n.x, n.y])
-                            adjBeach = true;
-                    }
+                    int lowDist = distToLowBoundary[c, r];
+                    if (lowDist <= 0)
+                        attenuation = 0f;
+                    else if (lowDist == 1)
+                        attenuation *= 0.28f;
+                    else if (lowDist == 2)
+                        attenuation *= 0.65f;
 
-                    if (adjRiver)
-                        attenuation *= 0.45f;
-                    if (adjBeach)
-                        attenuation *= 0.55f;
                     if (cfg.excludeNearRiverMouths && riverExclWorld > 0.001f &&
                         IsNearRiverMouth(center.x, center.z, riverExclWorld * 1.25f))
                     {
-                        attenuation *= 0.35f;
+                        attenuation *= 0.30f;
                     }
 
                     float lowFeature = 0f;
@@ -797,7 +883,10 @@ namespace TerraIncognita.World
                             }
 
                             float avg = sum / weightSum;
-                            buffer[c, r] = Mathf.Lerp(coastalHighlandMask[c, r], avg, 0.55f);
+                            float smoothed = Mathf.Lerp(coastalHighlandMask[c, r], avg, 0.60f);
+                            if (distToLowBoundary[c, r] == 1)
+                                smoothed = Mathf.Min(smoothed, 0.36f);
+                            buffer[c, r] = smoothed;
                         }
                     }
 
@@ -806,7 +895,248 @@ namespace TerraIncognita.World
             }
         }
 
-        private void EnforceIslandBeachAccess(bool[,] selectedGrid, float[,] scoreGrid, float minWalkableFraction)
+        private int[,] ComputeSolidLandDistanceToWater()
+        {
+            var dist = new int[mapWidth, mapHeight];
+            var queue = new Queue<Vector2Int>();
+
+            for (int r = 0; r < mapHeight; r++)
+            {
+                for (int c = 0; c < mapWidth; c++)
+                {
+                    HexTile tile = tiles[c, r];
+                    if (!tile.IsLand || tile.IsGlacier)
+                    {
+                        dist[c, r] = 0;
+                        queue.Enqueue(new Vector2Int(c, r));
+                    }
+                    else
+                    {
+                        dist[c, r] = -1;
+                    }
+                }
+            }
+
+            while (queue.Count > 0)
+            {
+                Vector2Int cur = queue.Dequeue();
+                int nextDist = dist[cur.x, cur.y] + 1;
+                List<Vector2Int> nbs = GetNeighbors(cur.x, cur.y);
+                for (int i = 0; i < nbs.Count; i++)
+                {
+                    Vector2Int n = nbs[i];
+                    if (dist[n.x, n.y] < 0)
+                    {
+                        dist[n.x, n.y] = nextDist;
+                        queue.Enqueue(n);
+                    }
+                }
+            }
+
+            return dist;
+        }
+
+        private bool[,] ComputeLandmassCliffEligibility(int[,] distToWater, int minLandmassTiles, int minInteriorTiles)
+        {
+            var allowsCliffs = new bool[mapWidth, mapHeight];
+            var visited = new bool[mapWidth, mapHeight];
+            var queue = new Queue<Vector2Int>();
+            var component = new List<Vector2Int>();
+            bool requireDeepCore = mapType != ProceduralHexMapType.Archipelago;
+
+            for (int r = 0; r < mapHeight; r++)
+            {
+                for (int c = 0; c < mapWidth; c++)
+                {
+                    if (visited[c, r] || distToWater[c, r] <= 0)
+                        continue;
+
+                    component.Clear();
+                    int interiorCount = 0;
+                    int deepCoreCount = 0;
+                    visited[c, r] = true;
+                    queue.Enqueue(new Vector2Int(c, r));
+
+                    while (queue.Count > 0)
+                    {
+                        Vector2Int cur = queue.Dequeue();
+                        component.Add(cur);
+                        int d = distToWater[cur.x, cur.y];
+                        if (d >= 2)
+                            interiorCount++;
+                        if (d >= 3)
+                            deepCoreCount++;
+
+                        List<Vector2Int> neighbors = GetNeighbors(cur.x, cur.y);
+                        for (int i = 0; i < neighbors.Count; i++)
+                        {
+                            Vector2Int n = neighbors[i];
+                            if (!visited[n.x, n.y] && distToWater[n.x, n.y] >= 1)
+                            {
+                                visited[n.x, n.y] = true;
+                                queue.Enqueue(n);
+                            }
+                        }
+                    }
+
+                    if (component.Count < minLandmassTiles ||
+                        interiorCount < minInteriorTiles ||
+                        (requireDeepCore && deepCoreCount < 1))
+                    {
+                        continue;
+                    }
+
+                    for (int i = 0; i < component.Count; i++)
+                    {
+                        Vector2Int coord = component[i];
+                        allowsCliffs[coord.x, coord.y] = true;
+                    }
+                }
+            }
+
+            return allowsCliffs;
+        }
+
+        private bool ReachesInteriorWithinTwoHops(int col, int row, int[,] distToWater)
+        {
+            List<Vector2Int> nbs = GetNeighbors(col, row);
+            for (int i = 0; i < nbs.Count; i++)
+            {
+                Vector2Int n1 = nbs[i];
+                int d1 = distToWater[n1.x, n1.y];
+                if (d1 >= 2)
+                    return true;
+
+                if (d1 == 1)
+                {
+                    List<Vector2Int> nbs2 = GetNeighbors(n1.x, n1.y);
+                    for (int j = 0; j < nbs2.Count; j++)
+                    {
+                        Vector2Int n2 = nbs2[j];
+                        if (distToWater[n2.x, n2.y] >= 2)
+                            return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private bool DoesStretchHaveHinterlandBacking(
+            List<Vector2Int> stretch,
+            int[,] distToWater,
+            bool requireDeepHinterland)
+        {
+            var seenInterior = new HashSet<Vector2Int>();
+            int deepCount = 0;
+
+            for (int k = 0; k < stretch.Count; k++)
+            {
+                Vector2Int pt = stretch[k];
+                List<Vector2Int> nbs1 = GetNeighbors(pt.x, pt.y);
+                for (int i = 0; i < nbs1.Count; i++)
+                {
+                    Vector2Int n1 = nbs1[i];
+                    int d1 = distToWater[n1.x, n1.y];
+                    if (d1 <= 0)
+                        continue;
+
+                    if (d1 >= 2 && seenInterior.Add(n1) && d1 >= 3)
+                        deepCount++;
+
+                    List<Vector2Int> nbs2 = GetNeighbors(n1.x, n1.y);
+                    for (int j = 0; j < nbs2.Count; j++)
+                    {
+                        Vector2Int n2 = nbs2[j];
+                        int d2 = distToWater[n2.x, n2.y];
+                        if (d2 >= 2 && seenInterior.Add(n2) && d2 >= 3)
+                            deepCount++;
+                    }
+                }
+            }
+
+            if (seenInterior.Count < 3)
+                return false;
+
+            return !requireDeepHinterland || deepCount >= 1;
+        }
+
+        private bool SharesCommonOpenOceanNeighbor(Vector2Int a, Vector2Int b)
+        {
+            if (openOceanTiles == null)
+                return false;
+
+            List<Vector2Int> nbsA = GetNeighbors(a.x, a.y);
+            List<Vector2Int> nbsB = GetNeighbors(b.x, b.y);
+            for (int i = 0; i < nbsA.Count; i++)
+            {
+                Vector2Int na = nbsA[i];
+                if (tiles[na.x, na.y].IsLand || !openOceanTiles[na.x, na.y])
+                    continue;
+
+                for (int j = 0; j < nbsB.Count; j++)
+                {
+                    if (nbsB[j] == na)
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void PruneGlobalShortCliffStretches(bool[,] selectedGrid, int minStretchLen)
+        {
+            if (minStretchLen <= 1)
+                return;
+
+            var visited = new bool[mapWidth, mapHeight];
+            var bfs = new Queue<Vector2Int>();
+            var group = new List<Vector2Int>();
+
+            for (int r = 0; r < mapHeight; r++)
+            {
+                for (int c = 0; c < mapWidth; c++)
+                {
+                    if (!selectedGrid[c, r] || visited[c, r])
+                        continue;
+
+                    group.Clear();
+                    visited[c, r] = true;
+                    bfs.Enqueue(new Vector2Int(c, r));
+
+                    while (bfs.Count > 0)
+                    {
+                        Vector2Int cur = bfs.Dequeue();
+                        group.Add(cur);
+                        List<Vector2Int> nbs = GetNeighbors(cur.x, cur.y);
+                        for (int i = 0; i < nbs.Count; i++)
+                        {
+                            Vector2Int n = nbs[i];
+                            if (!visited[n.x, n.y] &&
+                                selectedGrid[n.x, n.y] &&
+                                SharesCommonOpenOceanNeighbor(cur, n))
+                            {
+                                visited[n.x, n.y] = true;
+                                bfs.Enqueue(n);
+                            }
+                        }
+                    }
+
+                    if (group.Count < minStretchLen)
+                    {
+                        for (int k = 0; k < group.Count; k++)
+                            selectedGrid[group[k].x, group[k].y] = false;
+                    }
+                }
+            }
+        }
+
+        private void EnforceIslandBeachAccess(
+            bool[,] selectedGrid,
+            float[,] scoreGrid,
+            float minWalkableFraction,
+            int minLandmassTiles,
+            int minStretchLen)
         {
             var landmassId = new int[mapWidth, mapHeight];
             int nextId = 1;
@@ -819,7 +1149,9 @@ namespace TerraIncognita.World
                     if (landmassId[c, r] != 0 || !tiles[c, r].IsLand || tiles[c, r].IsGlacier)
                         continue;
 
+                    int totalLandTiles = 0;
                     var coastTiles = new List<Vector2Int>();
+                    var coastSet = new HashSet<Vector2Int>();
                     var cliffTiles = new List<Vector2Int>();
                     landmassId[c, r] = nextId;
                     queue.Enqueue(new Vector2Int(c, r));
@@ -827,9 +1159,11 @@ namespace TerraIncognita.World
                     while (queue.Count > 0)
                     {
                         Vector2Int cur = queue.Dequeue();
+                        totalLandTiles++;
                         if (HasAdjacentOpenOcean(cur.x, cur.y, out _))
                         {
                             coastTiles.Add(cur);
+                            coastSet.Add(cur);
                             if (selectedGrid[cur.x, cur.y])
                                 cliffTiles.Add(cur);
                         }
@@ -849,18 +1183,208 @@ namespace TerraIncognita.World
                     if (coastTiles.Count == 0 || cliffTiles.Count == 0)
                         continue;
 
-                    int minOpenCoast = Mathf.Max(1, Mathf.CeilToInt(coastTiles.Count * Mathf.Clamp01(minWalkableFraction)));
-                    int maxAllowedCliffs = Mathf.Max(0, coastTiles.Count - minOpenCoast);
-                    if (cliffTiles.Count > maxAllowedCliffs)
+                    // Scale down allowed cliff coverage on smaller/medium islands so islands never look
+                    // ringed by cliffs, and always keep a contiguous >= 4-tile open shoreline arc.
+                    float baseMaxCliffShare = 1f - Mathf.Clamp01(minWalkableFraction);
+                    float islandSizeT = Mathf.InverseLerp(minLandmassTiles, minLandmassTiles + 36f, totalLandTiles);
+                    float effectiveMaxCliffShare = Mathf.Lerp(
+                        Mathf.Min(0.36f, baseMaxCliffShare),
+                        baseMaxCliffShare,
+                        islandSizeT);
+
+                    int minContiguousOpen = Mathf.Min(coastTiles.Count, 4);
+                    int requiredOpenCoast = Mathf.Clamp(
+                        Mathf.Max(minContiguousOpen, Mathf.CeilToInt(coastTiles.Count * (1f - effectiveMaxCliffShare))),
+                        1,
+                        coastTiles.Count);
+                    int maxAllowedCliffs = Mathf.Max(0, coastTiles.Count - requiredOpenCoast);
+
+                    // Measure largest existing contiguous non-cliff coastal stretch on this landmass
+                    int largestOpenStretch = GetLargestContiguousCoastStretch(coastTiles, coastSet, selectedGrid, wantSelected: false);
+
+                    if (cliffTiles.Count > maxAllowedCliffs || largestOpenStretch < minContiguousOpen)
                     {
-                        // Clear lowest-scoring cliff tiles on this landmass until walkable beach access is restored
-                        cliffTiles.Sort((a, b) => scoreGrid[a.x, a.y].CompareTo(scoreGrid[b.x, b.y]));
-                        int toRemove = cliffTiles.Count - maxAllowedCliffs;
-                        for (int i = 0; i < toRemove; i++)
+                        // Seed a contiguous open beach stretch at an existing open coast tile (or lowest-scoring coast tile)
+                        Vector2Int beachSeed = coastTiles[0];
+                        float bestSeedScore = float.MaxValue;
+                        bool foundOpenSeed = false;
+                        for (int i = 0; i < coastTiles.Count; i++)
                         {
-                            selectedGrid[cliffTiles[i].x, cliffTiles[i].y] = false;
+                            Vector2Int ct = coastTiles[i];
+                            bool isOpen = !selectedGrid[ct.x, ct.y];
+                            float s = scoreGrid[ct.x, ct.y];
+                            if (isOpen && (!foundOpenSeed || s < bestSeedScore))
+                            {
+                                foundOpenSeed = true;
+                                bestSeedScore = s;
+                                beachSeed = ct;
+                            }
+                            else if (!foundOpenSeed && s < bestSeedScore)
+                            {
+                                bestSeedScore = s;
+                                beachSeed = ct;
+                            }
+                        }
+
+                        var openVisited = new HashSet<Vector2Int> { beachSeed };
+                        var openFrontier = new List<Vector2Int>();
+                        if (selectedGrid[beachSeed.x, beachSeed.y])
+                        {
+                            selectedGrid[beachSeed.x, beachSeed.y] = false;
+                        }
+
+                        void AddCoastNeighbors(Vector2Int coord)
+                        {
+                            List<Vector2Int> nbs = GetNeighbors(coord.x, coord.y);
+                            for (int i = 0; i < nbs.Count; i++)
+                            {
+                                Vector2Int n = nbs[i];
+                                if (coastSet.Contains(n) && openVisited.Add(n))
+                                    openFrontier.Add(n);
+                            }
+                        }
+
+                        AddCoastNeighbors(beachSeed);
+                        int openStretchCount = 1;
+                        int currentCliffCount = 0;
+                        for (int i = 0; i < coastTiles.Count; i++)
+                        {
+                            if (selectedGrid[coastTiles[i].x, coastTiles[i].y])
+                                currentCliffCount++;
+                        }
+
+                        while ((openStretchCount < minContiguousOpen || currentCliffCount > maxAllowedCliffs) &&
+                               openFrontier.Count > 0)
+                        {
+                            // Prefer already-open coastal neighbors first, then lowest-scoring cliff neighbors
+                            int pickIdx = 0;
+                            bool pickIsOpen = !selectedGrid[openFrontier[0].x, openFrontier[0].y];
+                            float pickScore = scoreGrid[openFrontier[0].x, openFrontier[0].y];
+                            for (int f = 1; f < openFrontier.Count; f++)
+                            {
+                                Vector2Int cand = openFrontier[f];
+                                bool candOpen = !selectedGrid[cand.x, cand.y];
+                                float candScore = scoreGrid[cand.x, cand.y];
+                                if ((candOpen && !pickIsOpen) ||
+                                    (candOpen == pickIsOpen && candScore < pickScore))
+                                {
+                                    pickIdx = f;
+                                    pickIsOpen = candOpen;
+                                    pickScore = candScore;
+                                }
+                            }
+
+                            Vector2Int nextCoast = openFrontier[pickIdx];
+                            openFrontier.RemoveAt(pickIdx);
+                            if (selectedGrid[nextCoast.x, nextCoast.y])
+                            {
+                                selectedGrid[nextCoast.x, nextCoast.y] = false;
+                                currentCliffCount--;
+                            }
+                            openStretchCount++;
+                            AddCoastNeighbors(nextCoast);
+                        }
+
+                        // If disconnected pockets prevent frontier from reaching maxAllowedCliffs, clear remaining lowest-scoring cliffs
+                        if (currentCliffCount > maxAllowedCliffs)
+                        {
+                            var remainingCliffs = new List<Vector2Int>();
+                            for (int i = 0; i < coastTiles.Count; i++)
+                            {
+                                if (selectedGrid[coastTiles[i].x, coastTiles[i].y])
+                                    remainingCliffs.Add(coastTiles[i]);
+                            }
+                            remainingCliffs.Sort((a, b) => scoreGrid[a.x, a.y].CompareTo(scoreGrid[b.x, b.y]));
+                            int extraToRemove = currentCliffCount - maxAllowedCliffs;
+                            for (int i = 0; i < extraToRemove && i < remainingCliffs.Count; i++)
+                            {
+                                selectedGrid[remainingCliffs[i].x, remainingCliffs[i].y] = false;
+                            }
+                        }
+
+                        // Clean up any isolated 1-tile cliff speckles (< minStretchLen) left behind on this island
+                        if (minStretchLen > 1)
+                        {
+                            PruneShortCliffFragments(coastTiles, coastSet, selectedGrid, minStretchLen);
                         }
                     }
+                }
+            }
+        }
+
+        private int GetLargestContiguousCoastStretch(
+            List<Vector2Int> coastTiles,
+            HashSet<Vector2Int> coastSet,
+            bool[,] selectedGrid,
+            bool wantSelected)
+        {
+            var seen = new HashSet<Vector2Int>();
+            var bfs = new Queue<Vector2Int>();
+            int largest = 0;
+
+            for (int i = 0; i < coastTiles.Count; i++)
+            {
+                Vector2Int start = coastTiles[i];
+                if (selectedGrid[start.x, start.y] != wantSelected || !seen.Add(start))
+                    continue;
+
+                int count = 0;
+                bfs.Enqueue(start);
+                while (bfs.Count > 0)
+                {
+                    Vector2Int cur = bfs.Dequeue();
+                    count++;
+                    List<Vector2Int> nbs = GetNeighbors(cur.x, cur.y);
+                    for (int j = 0; j < nbs.Count; j++)
+                    {
+                        Vector2Int n = nbs[j];
+                        if (coastSet.Contains(n) && selectedGrid[n.x, n.y] == wantSelected && seen.Add(n))
+                            bfs.Enqueue(n);
+                    }
+                }
+
+                if (count > largest)
+                    largest = count;
+            }
+
+            return largest;
+        }
+
+        private void PruneShortCliffFragments(
+            List<Vector2Int> coastTiles,
+            HashSet<Vector2Int> coastSet,
+            bool[,] selectedGrid,
+            int minStretchLen)
+        {
+            var seen = new HashSet<Vector2Int>();
+            var bfs = new Queue<Vector2Int>();
+            var group = new List<Vector2Int>();
+
+            for (int i = 0; i < coastTiles.Count; i++)
+            {
+                Vector2Int start = coastTiles[i];
+                if (!selectedGrid[start.x, start.y] || !seen.Add(start))
+                    continue;
+
+                group.Clear();
+                bfs.Enqueue(start);
+                while (bfs.Count > 0)
+                {
+                    Vector2Int cur = bfs.Dequeue();
+                    group.Add(cur);
+                    List<Vector2Int> nbs = GetNeighbors(cur.x, cur.y);
+                    for (int j = 0; j < nbs.Count; j++)
+                    {
+                        Vector2Int n = nbs[j];
+                        if (coastSet.Contains(n) && selectedGrid[n.x, n.y] && seen.Add(n))
+                            bfs.Enqueue(n);
+                    }
+                }
+
+                if (group.Count < minStretchLen)
+                {
+                    for (int k = 0; k < group.Count; k++)
+                        selectedGrid[group[k].x, group[k].y] = false;
                 }
             }
         }

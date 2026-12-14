@@ -432,8 +432,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.World.ProceduralHexWorld
   worldConfig: {fileID: 0}
   mapSize: 4
-  mapType: 0
-  seed: 2313337
+  mapType: 2
+  seed: 2335320
   playerCount: 6
   landDomainWarpStrength: 6.5
   coastDetailStrength: 0.16
@@ -578,15 +578,17 @@ MonoBehaviour:
     minOpenOceanTileCount: 24
     minOpenOceanWaterShare: 0.08
     enableCoastalCliffs: 1
-    cliffTargetCoverage: 0.3
-    cliffClusterNoiseCycles: 4
-    headlandAffinity: 0.65
-    minAdjacentOpenOceanForHeadland: 2
+    cliffTargetCoverage: 0.25
+    cliffClusterNoiseCycles: 8
+    headlandAffinity: 0.3
+    minAdjacentOpenOceanForHeadland: 4
     cliffStretchProbability: 0.88
-    minCliffStretchLengthTiles: 2
-    maxCliffStretchLengthTiles: 14
+    minCliffStretchLengthTiles: 12
+    maxCliffStretchLengthTiles: 18
     ensureIslandBeachAccess: 1
     minWalkableCoastFraction: 0.22
+    minLandmassTilesForCliffs: 40
+    minInteriorTilesForCliffs: 6
     excludeNearRiverMouths: 1
     riverMouthExclusionRadiusTiles: 1.2
     excludeNearFords: 1
