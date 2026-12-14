@@ -43,18 +43,33 @@ MonoBehaviour:
     applySnowMaterialOnSnowBiome: 1
     snowMaterialGroundThreshold: 0.32
     applySnowMaterialOnHighAltitudeSnow: 1
-    jungleMinTemperature: 0.54
-    jungleMinHumidity: 0.5
-    jungleGenerationChance: 0.82
-    forestMinHumidity: 0.48
-    forestGenerationChance: 0.42
+    jungleMinTemperature: 0.6
+    jungleMinHumidity: 0.56
+    jungleGenerationChance: 0.8
+    forestMinHumidity: 0.46
+    forestGenerationChance: 0.44
     allowForestOnSnowBiome: 1
     snowForestGenerationChance: 0.34
-    rainforestMinTemperature: 0.54
-    rainforestMinHumidity: 0.5
-    coldBiomeMaxTemperature: 0.38
-    dryBiomeMinTemperature: 0.52
-    dryBiomeMaxHumidity: 0.58
+    woodlandClusterNoiseFrequency: 0.14
+    woodlandClusterNoiseStrength: 0.62
+    forestClusterSmoothingPasses: 1
+    pruneIsolatedForestTiles: 1
+    minForestTileNeighborsToKeep: 1
+    rainforestMinTemperature: 0.6
+    rainforestMinHumidity: 0.56
+    coldBiomeMaxTemperature: 0.36
+    dryBiomeMinTemperature: 0.58
+    dryBiomeMaxHumidity: 0.46
+    woodlandBiomeCoherence: 0.72
+    biomeTransitionWidth: 0.08
+    biomePatchNoiseStrength: 0.05
+    biomePatchNoiseFrequency: 0.16
+    speciesGroveCoherence: 0.65
+    enableBiomeColorHarmonization: 1
+    temperateTreeTint: {r: 0.95, g: 0.98, b: 0.92, a: 1}
+    rainforestTreeTint: {r: 0.92, g: 1, b: 0.9, a: 1}
+    dryBiomeTreeTint: {r: 0.84, g: 0.86, b: 0.72, a: 1}
+    coldBiomeTreeTint: {r: 0.9, g: 0.96, b: 0.96, a: 1}
     minTreesPerTile: 15
     maxTreesPerTile: 24
     rainforestDensityMultiplier: 1.25
@@ -70,10 +85,16 @@ MonoBehaviour:
     edgeOrganicNoiseStrength: 0.32
     groveClusterNoiseStrength: 0.22
     clusterNoiseFrequency: 0.45
+    edgeDensityFalloffStrength: 0.68
+    edgeFalloffStartRatio: 0.48
+    enableStrayTreePruning: 1
+    strayTreeCheckRadiusInTileRadii: 0.78
+    minNeighborsToKeepTree: 2
     enableClusterBridging: 1
-    clusterBridgeMaxDistanceInTileRadii: 3.65
-    bridgeCorridorHalfWidthInTileRadii: 0.85
-    bridgeTreesPerLink: 14
+    clusterBridgeMaxDistanceInTileRadii: 2.45
+    bridgeCorridorHalfWidthInTileRadii: 0.78
+    bridgeTreesPerLink: 8
+    bridgeOnlyCompatibleBiomes: 1
     bridgeGapTileMinForestNeighbors: 2
     bridgeGapTileDensityMultiplier: 0.85
     normalizePrefabHeights: 1
@@ -87,7 +108,15 @@ MonoBehaviour:
     canopyWidthVarianceRange: {x: 0.88, y: 1.14}
     rotationYRangeDegrees: {x: 0, y: 360}
     maxTiltAngleDegrees: 4
-    groundSinkOffsetInTileRadii: 0.025
+    edgeTreeScaleMultiplier: 0.74
+    clusterScaleNoiseStrength: 0.18
+    groundSinkOffsetInTileRadii: 0.038
+    enableForestFloorAO: 1
+    forestFloorAORadiusInTileRadii: 0.75
+    forestFloorAODensityScale: 0.55
+    forestFloorAODarkening: 0.28
+    forestFloorAOStrength: 0.55
+    forestFloorTint: {r: 0.76, g: 0.8, b: 0.72, a: 1}
     minElevationAboveSeaLevel: 0.06
     shorelineClearanceInTileRadii: 0.14
     riverClearanceWidthMultiplier: 1.35
@@ -108,7 +137,7 @@ MonoBehaviour:
     forestNavAreaCost: 2.5
     forestSpeedMultiplier: 0.6
     renderInSceneViewDuringPlayMode: 1
-    shadowCastingMode: 1
+    shadowCastingMode: 0
     receiveShadows: 1
     lod0MaxDistance: 26
     lod1MaxDistance: 52

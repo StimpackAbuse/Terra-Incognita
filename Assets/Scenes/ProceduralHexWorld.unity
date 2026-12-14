@@ -280,8 +280,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TerraIncognita.Core.ProceduralHexCameraController
   panSpeed: 24
   zoomSpeed: 8
-  minimumZoom: 8
-  maximumZoom: 100
+  minimumZoom: 2
+  maximumZoom: 20
   world: {fileID: 1429591039}
 --- !u!81 &1228051561
 AudioListener:
@@ -433,7 +433,7 @@ MonoBehaviour:
   worldConfig: {fileID: 0}
   mapSize: 4
   mapType: 0
-  seed: 2141628
+  seed: 2313337
   playerCount: 6
   landDomainWarpStrength: 6.5
   coastDetailStrength: 0.16
@@ -578,7 +578,7 @@ MonoBehaviour:
     minOpenOceanTileCount: 24
     minOpenOceanWaterShare: 0.08
     enableCoastalCliffs: 1
-    cliffTargetCoverage: 0.48
+    cliffTargetCoverage: 0.3
     cliffClusterNoiseCycles: 4
     headlandAffinity: 0.65
     minAdjacentOpenOceanForHeadland: 2
@@ -592,11 +592,17 @@ MonoBehaviour:
     excludeNearFords: 1
     fordExclusionRadiusTiles: 0.95
     excludeHighMountains: 1
-    cliffShelfHeight: 1.2
-    cliffMinRimHeight: 0.6
+    cliffShelfHeight: 0.6
+    cliffMinRimHeight: 0.4
+    cliffMaxHeight: 0
     cliffDropSteepness: 9
     cliffFaceReliefStrength: 0.08
     cliffBaseWaterDepth: 0.26
+    cliffInlandExtentTiles: 4
+    cliffInlandPlateauTiles: 1.6
+    cliffInlandNoiseVariation: 0.35
+    cliffInlandSlopeExponent: 1.25
+    cliffInlandSmoothingPasses: 2
     adaptiveCliffTriangulation: 1
     cliffMinRunWidthInGridSteps: 1.65
     cliffContourSmoothingPasses: 2
@@ -617,7 +623,13 @@ MonoBehaviour:
     deepOceanColor: {r: 0.07, g: 0.24, b: 0.38, a: 1}
     midOceanColor: {r: 0.13, g: 0.38, b: 0.5, a: 1}
     shallowWaterColor: {r: 0.27, g: 0.58, b: 0.62, a: 1}
+    lakeShallowColor: {r: 0.14, g: 0.48, b: 0.58, a: 1}
     lakeWaterColor: {r: 0.15, g: 0.44, b: 0.56, a: 1}
+    lakeSurfaceOpacity: 0.88
+    lakeSeabedVisibility: 0.15
+    lakeSmoothness: 0.9
+    lakeNormalStrength: 0.1
+    lakeFresnelStrength: 0.42
     waterFresnelColor: {r: 0.45, g: 0.7, b: 0.86, a: 1}
     shorelineFoamColor: {r: 0.88, g: 0.94, b: 0.96, a: 0.85}
     shallowWaterDepth: 0.16
@@ -686,11 +698,37 @@ MonoBehaviour:
     dryBiomeTreePrefabs: []
     coldBiomeTreePrefabs: []
     temperateTreePrefabs: []
+    snowTreeMaterial: {fileID: 0}
+    applySnowMaterialOnSnowBiome: 1
+    snowMaterialGroundThreshold: 0.32
+    applySnowMaterialOnHighAltitudeSnow: 1
+    jungleMinTemperature: 0.54
+    jungleMinHumidity: 0.5
+    jungleGenerationChance: 0.82
+    forestMinHumidity: 0.48
+    forestGenerationChance: 0.42
+    allowForestOnSnowBiome: 1
+    snowForestGenerationChance: 0.34
+    woodlandClusterNoiseFrequency: 0.14
+    woodlandClusterNoiseStrength: 0.62
+    forestClusterSmoothingPasses: 1
+    pruneIsolatedForestTiles: 1
+    minForestTileNeighborsToKeep: 1
     rainforestMinTemperature: 0.6
     rainforestMinHumidity: 0.58
     coldBiomeMaxTemperature: 0.38
     dryBiomeMinTemperature: 0.52
     dryBiomeMaxHumidity: 0.58
+    woodlandBiomeCoherence: 0.72
+    biomeTransitionWidth: 0.08
+    biomePatchNoiseStrength: 0.05
+    biomePatchNoiseFrequency: 0.16
+    speciesGroveCoherence: 0.65
+    enableBiomeColorHarmonization: 1
+    temperateTreeTint: {r: 0.95, g: 0.98, b: 0.92, a: 1}
+    rainforestTreeTint: {r: 0.92, g: 1, b: 0.9, a: 1}
+    dryBiomeTreeTint: {r: 0.84, g: 0.86, b: 0.72, a: 1}
+    coldBiomeTreeTint: {r: 0.9, g: 0.96, b: 0.96, a: 1}
     minTreesPerTile: 15
     maxTreesPerTile: 24
     rainforestDensityMultiplier: 1.25
@@ -706,6 +744,18 @@ MonoBehaviour:
     edgeOrganicNoiseStrength: 0.32
     groveClusterNoiseStrength: 0.22
     clusterNoiseFrequency: 0.45
+    edgeDensityFalloffStrength: 0.68
+    edgeFalloffStartRatio: 0.48
+    enableStrayTreePruning: 1
+    strayTreeCheckRadiusInTileRadii: 0.78
+    minNeighborsToKeepTree: 2
+    enableClusterBridging: 1
+    clusterBridgeMaxDistanceInTileRadii: 3.65
+    bridgeCorridorHalfWidthInTileRadii: 0.85
+    bridgeTreesPerLink: 14
+    bridgeOnlyCompatibleBiomes: 1
+    bridgeGapTileMinForestNeighbors: 2
+    bridgeGapTileDensityMultiplier: 0.85
     normalizePrefabHeights: 1
     targetTreeHeightInTileRadii: 0.44
     globalScaleMultiplier: 1
@@ -717,7 +767,15 @@ MonoBehaviour:
     canopyWidthVarianceRange: {x: 0.88, y: 1.14}
     rotationYRangeDegrees: {x: 0, y: 360}
     maxTiltAngleDegrees: 4
+    edgeTreeScaleMultiplier: 0.74
+    clusterScaleNoiseStrength: 0.18
     groundSinkOffsetInTileRadii: 0.025
+    enableForestFloorAO: 1
+    forestFloorAORadiusInTileRadii: 0.75
+    forestFloorAODensityScale: 0.55
+    forestFloorAODarkening: 0.28
+    forestFloorAOStrength: 0.55
+    forestFloorTint: {r: 0.76, g: 0.8, b: 0.72, a: 1}
     minElevationAboveSeaLevel: 0.06
     shorelineClearanceInTileRadii: 0.14
     riverClearanceWidthMultiplier: 1.35
@@ -728,6 +786,16 @@ MonoBehaviour:
     maxTreeElevation: 1.45
     startingLocationClearanceInTileRadii: 0.42
     resourceClearanceInTileRadii: 0.24
+    forestNavMeshMode: 1
+    forestNavFootprintRadiusInTileRadii: 0.24
+    navObstacleMergeCellSizeInTileRadii: 0.42
+    navObstacleHeight: 2
+    navObstacleCarveOnlyStationary: 1
+    navObstacleTimeToStationary: 0.05
+    forestNavAreaIndex: 9
+    forestNavAreaCost: 2.5
+    forestSpeedMultiplier: 0.6
+    renderInSceneViewDuringPlayMode: 1
     shadowCastingMode: 1
     receiveShadows: 1
     lod0MaxDistance: 26

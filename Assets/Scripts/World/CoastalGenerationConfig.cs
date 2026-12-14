@@ -69,10 +69,13 @@ namespace TerraIncognita.World
 
         [Header("Coastal Cliff Elevation Drop & Step")]
         [Tooltip("Additional elevation height of the coastal headland shelf above sea level.")]
-        [Range(0.25f, 2.2f)] public float cliffShelfHeight = 0.88f;
+        [Range(0.05f, 2.2f)] public float cliffShelfHeight = 0.88f;
 
         [Tooltip("Minimum rim elevation at the top of a coastal cliff before it drops down to the water.")]
-        [Range(0.3f, 2.0f)] public float cliffMinRimHeight = 0.78f;
+        [Range(0.10f, 2.0f)] public float cliffMinRimHeight = 0.78f;
+
+        [Tooltip("Optional maximum elevation cap for coastal cliff rims and coastal highlands (0 = no extra cap, uses Cliff Shelf Height & Cliff Min Rim Height).")]
+        [Range(0f, 2.5f)] public float cliffMaxHeight = 0f;
 
         [Tooltip("Steepness of the terrain elevation drop from the cliff rim down to sea level (higher = sharper vertical cliff wall).")]
         [Range(2f, 12f)] public float cliffDropSteepness = 7.5f;
@@ -82,6 +85,22 @@ namespace TerraIncognita.World
 
         [Tooltip("How deeply the seabed drops right below the cliff base (y < 0) so the cliff plunges cleanly into water.")]
         [Range(0.1f, 0.6f)] public float cliffBaseWaterDepth = 0.26f;
+
+        [Header("Coastal Cliff Inland Highland Shelf")]
+        [Tooltip("How many hex tiles inland the elevated coastal highland extends behind a cliff rim before tapering down into the interior.")]
+        [Range(1, 10)] public int cliffInlandExtentTiles = 4;
+
+        [Tooltip("How many hex tiles inland stay near full cliff rim elevation as a broad headland tableland before the gentle inland downslope begins.")]
+        [Range(0f, 5f)] public float cliffInlandPlateauTiles = 1.6f;
+
+        [Tooltip("Organic noise variation in how far the coastal highland stretches inland so boundaries undulate naturally.")]
+        [Range(0f, 0.7f)] public float cliffInlandNoiseVariation = 0.35f;
+
+        [Tooltip("Shape of the gentle inland back-slope from the headland plateau down to interior plains (higher = broader plateau with softer toe).")]
+        [Range(0.5f, 2.5f)] public float cliffInlandSlopeExponent = 1.25f;
+
+        [Tooltip("Number of smoothing passes applied to the inland coastal highland mask for broad, rolling transitions.")]
+        [Range(0, 4)] public int cliffInlandSmoothingPasses = 2;
 
         [Header("Coastal Cliff Contour Smoothing")]
         [Tooltip("Automatically orient terrain quad diagonals along the local elevation contour to eliminate diagonal sawtooth/stair-step edges.")]

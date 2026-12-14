@@ -69,6 +69,9 @@ Shader "TerraIncognita/PrototypeTerrain"
         _WetSmoothness ("Wet Surface Smoothness", Range(0, 1)) = 0.42
         _WetnessStrength ("Climate Wetness", Range(0, 1)) = 0.65
         _OcclusionStrength ("Procedural Occlusion", Range(0, 1)) = 0.18
+        _ForestFloorAODarkening ("Forest Floor Darkening", Range(0, 0.65)) = 0.28
+        _ForestFloorAOStrength ("Forest Floor Ambient Occlusion", Range(0, 1)) = 0.55
+        _ForestFloorTint ("Forest Floor Shadow Tint", Color) = (0.76, 0.80, 0.72, 1)
         _ContourInterval ("Contour Interval", Float) = 8
         _ContourStrength ("Contour Strength", Range(0, 1)) = 0
         _WorldWidth ("World Width", Float) = 1024
@@ -101,7 +104,7 @@ Shader "TerraIncognita/PrototypeTerrain"
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile_fog
             #pragma multi_compile_instancing
@@ -179,6 +182,9 @@ Shader "TerraIncognita/PrototypeTerrain"
                 half _WetSmoothness;
                 half _WetnessStrength;
                 half _OcclusionStrength;
+                half _ForestFloorAODarkening;
+                half _ForestFloorAOStrength;
+                half4 _ForestFloorTint;
                 float _ContourInterval;
                 half _ContourStrength;
                 float _WorldWidth;
@@ -434,11 +440,21 @@ Shader "TerraIncognita/PrototypeTerrain"
                         glacierMask));
                     half coastalCliffMask = saturate(input.color.a);
                     half coastalCliffSuppress = smoothstep(0.05h, 0.45h, coastalCliffMask);
+                    // Include geometric triangle face slope so steep cliff triangles plunging into the seabed
+                    // retain crisp rock shading right down through the waterline without seabed-normal dilution.
+                    float3 dpdxWS = ddx(input.positionWS);
+                    float3 dpdyWS = ddy(input.positionWS);
+                    float3 geomNormalWS = cross(dpdyWS, dpdxWS);
+                    float geomNormalLenSq = dot(geomNormalWS, geomNormalWS);
+                    half faceSlope = geomNormalLenSq > 1e-10
+                        ? saturate(1.0h - (half)(abs(geomNormalWS.y) * rsqrt(geomNormalLenSq)))
+                        : slope;
+                    half cliffFaceSlope = max(slope, faceSlope * 0.92h);
                     half coastalCliffFace = smoothstep(0.16h, 0.55h, coastalCliffMask) *
                         smoothstep(
                             _CoastalCliffSlopeStart,
                             max(_CoastalCliffSlopeEnd, _CoastalCliffSlopeStart + 0.04h),
-                            saturate(slope * (1.0h + detailVariation * 1.5h)));
+                            saturate(cliffFaceSlope * (1.0h + detailVariation * 1.5h)));
                     half slopeRock = smoothstep(
                         _SlopeStart,
                         max(_SlopeEnd, _SlopeStart + 0.02h),
@@ -607,9 +623,11 @@ Shader "TerraIncognita/PrototypeTerrain"
                     albedo *= lerp(1.0h, 1.0h - _WetShoreDarken, wetShoreBand);
                     smoothness = lerp(smoothness, max(smoothness, 0.48h), wetShoreBand);
 
-                    // Dedicated underwater seabed texture below sea level (y < _SeabedTransitionHeight)
+                    // Dedicated underwater seabed texture below sea level (y < _SeabedTransitionHeight);
+                    // allow steep plunging coastal cliff rock to continue cleanly below the waterline onto the nearshore shelf.
                     half seabedBlendWidth = max(0.005h, (half)_SeabedTransitionWidth);
                     half underwaterMask = 1.0h - (half)smoothstep(-seabedBlendWidth, seabedBlendWidth * 0.35h, heightAboveSea);
+                    underwaterMask *= lerp(1.0h, 1.0h - (half)smoothstep(-0.14, -0.01, heightAboveSea), coastalCliffFace);
                     if (underwaterMask > 0.001h)
                     {
                         float seabedScale = max(_SeabedTextureScale, 0.005);
@@ -628,6 +646,16 @@ Shader "TerraIncognita/PrototypeTerrain"
                         smoothness = lerp(smoothness, lerp(0.45h, 0.25h, seabedDepthRatio), underwaterMask);
                     }
 
+                    // Baked per-vertex tree canopy ambient occlusion & ground darkening (grounds trees with shadows off)
+                    half forestCanopyAO = saturate(input.surfaceData.z) * (1.0h - underwaterMask);
+                    if (forestCanopyAO > 0.001h)
+                    {
+                        half3 shadedForestFloor = albedo * _ForestFloorTint.rgb * (1.0h - _ForestFloorAODarkening);
+                        albedo = lerp(albedo, shadedForestFloor, forestCanopyAO);
+                        occlusion *= lerp(1.0h, 1.0h - _ForestFloorAOStrength, forestCanopyAO);
+                        smoothness *= lerp(1.0h, 0.72h, forestCanopyAO);
+                    }
+
                     if (_ContourStrength > 0.001h && _ContourInterval > 0.01)
                     {
                         float contour = abs(frac(input.positionWS.y / _ContourInterval) - 0.5);
@@ -643,7 +671,13 @@ Shader "TerraIncognita/PrototypeTerrain"
                 inputData.positionCS = input.positionCS;
                 inputData.normalWS = normalWS;
                 inputData.viewDirectionWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
-                inputData.shadowCoord = input.shadowCoord;
+                #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
+                    inputData.shadowCoord = input.shadowCoord;
+                #elif defined(MAIN_LIGHT_CALCULATE_SHADOWS)
+                    inputData.shadowCoord = TransformWorldToShadowCoord(input.positionWS);
+                #else
+                    inputData.shadowCoord = float4(0, 0, 0, 0);
+                #endif
                 inputData.fogCoord = input.fogFactor;
                 inputData.vertexLighting = VertexLighting(input.positionWS, normalWS);
                 inputData.bakedGI = SampleSH(normalWS);

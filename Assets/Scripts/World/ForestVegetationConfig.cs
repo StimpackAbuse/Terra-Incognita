@@ -74,19 +74,19 @@ namespace TerraIncognita.World
 
         [Header("Tile Feature Generation Rates (Jungle / Forest / Snow)")]
         [Tooltip("Minimum tile temperature (0-1) required for Jungle (Rainforest) tile generation.")]
-        [Range(0f, 1f)] public float jungleMinTemperature = 0.54f;
+        [Range(0f, 1f)] public float jungleMinTemperature = 0.60f;
 
         [Tooltip("Minimum tile humidity (0-1) required for Jungle (Rainforest) tile generation.")]
-        [Range(0f, 1f)] public float jungleMinHumidity = 0.50f;
+        [Range(0f, 1f)] public float jungleMinHumidity = 0.56f;
 
         [Tooltip("Probability (0-1) that an eligible warm, humid land tile becomes Jungle (Rainforest).")]
-        [Range(0f, 1f)] public float jungleGenerationChance = 0.82f;
+        [Range(0f, 1f)] public float jungleGenerationChance = 0.80f;
 
         [Tooltip("Minimum tile humidity (0-1) required for standard Forest tile generation.")]
-        [Range(0f, 1f)] public float forestMinHumidity = 0.48f;
+        [Range(0f, 1f)] public float forestMinHumidity = 0.46f;
 
         [Tooltip("Probability (0-1) that an eligible humid land tile becomes Forest.")]
-        [Range(0f, 1f)] public float forestGenerationChance = 0.42f;
+        [Range(0f, 1f)] public float forestGenerationChance = 0.44f;
 
         [Tooltip("Allow cold forests to generate on Snow biome tiles so snow-covered trees populate snowy woodlands.")]
         public bool allowForestOnSnowBiome = true;
@@ -94,21 +94,67 @@ namespace TerraIncognita.World
         [Tooltip("Probability (0-1) that an eligible Snow biome tile becomes a snowy Forest.")]
         [Range(0f, 1f)] public float snowForestGenerationChance = 0.34f;
 
-        [Header("Biome Classification Thresholds")]
-        [Tooltip("Minimum temperature (0-1) to classify a humid forest as Rainforest when not already marked as Jungle.")]
-        [Range(0f, 1f)] public float rainforestMinTemperature = 0.54f;
+        [Header("Woodland Tile Clustering")]
+        [Tooltip("World-space frequency of macro noise that groups forest/jungle tiles into cohesive woodland masses instead of scattered specks.")]
+        [Range(0.03f, 0.6f)] public float woodlandClusterNoiseFrequency = 0.14f;
 
-        [Tooltip("Minimum humidity (0-1) to classify a warm forest as Rainforest when not already marked as Jungle.")]
-        [Range(0f, 1f)] public float rainforestMinHumidity = 0.50f;
+        [Tooltip("How strongly macro woodland noise clusters forest tiles together (0 = pure per-tile random, 1 = strongly grouped woodlands).")]
+        [Range(0f, 1f)] public float woodlandClusterNoiseStrength = 0.62f;
+
+        [Tooltip("Cellular automata smoothing passes applied to forest/jungle tile masks to round out narrow strips and fill 1-tile holes.")]
+        [Range(0, 3)] public int forestClusterSmoothingPasses = 1;
+
+        [Tooltip("Remove isolated single forest tiles that have fewer than Min Forest Tile Neighbors To Keep.")]
+        public bool pruneIsolatedForestTiles = true;
+
+        [Tooltip("Minimum adjacent forest/jungle tiles required to keep a forest tile when isolated-tile pruning is enabled.")]
+        [Range(1, 3)] public int minForestTileNeighborsToKeep = 1;
+
+        [Header("Biome Classification & Color Balance")]
+        [Tooltip("Minimum temperature (0-1) to classify a humid forest as Rainforest (aligned with hot terrain threshold).")]
+        [Range(0f, 1f)] public float rainforestMinTemperature = 0.60f;
+
+        [Tooltip("Minimum humidity (0-1) to classify a warm forest as Rainforest.")]
+        [Range(0f, 1f)] public float rainforestMinHumidity = 0.56f;
 
         [Tooltip("Maximum temperature (0-1) for Cold / Boreal / Tundra / Snow spruce forests.")]
-        [Range(0f, 1f)] public float coldBiomeMaxTemperature = 0.38f;
+        [Range(0f, 1f)] public float coldBiomeMaxTemperature = 0.36f;
 
         [Tooltip("Minimum temperature (0-1) for Dry / Savanna forests.")]
-        [Range(0f, 1f)] public float dryBiomeMinTemperature = 0.52f;
+        [Range(0f, 1f)] public float dryBiomeMinTemperature = 0.58f;
 
-        [Tooltip("Maximum humidity (0-1) for Dry / Savanna forests.")]
-        [Range(0f, 1f)] public float dryBiomeMaxHumidity = 0.58f;
+        [Tooltip("Maximum humidity (0-1) for Dry / Savanna forests (kept below humid grassland so yellow savanna trees stay in dry zones).")]
+        [Range(0f, 1f)] public float dryBiomeMaxHumidity = 0.46f;
+
+        [Tooltip("How strongly adjacent forest tiles harmonize toward a shared dominant biome so woodlands read as cohesive stands rather than clashing patches.")]
+        [Range(0f, 1f)] public float woodlandBiomeCoherence = 0.72f;
+
+        [Tooltip("Climate transition width (0-1) over which neighboring forest biomes blend gradually instead of snapping along a hard line.")]
+        [Range(0.01f, 0.25f)] public float biomeTransitionWidth = 0.08f;
+
+        [Tooltip("Low-frequency organic noise offset applied to biome boundaries so transitions wind naturally.")]
+        [Range(0f, 0.15f)] public float biomePatchNoiseStrength = 0.05f;
+
+        [Tooltip("World-space frequency of the organic biome boundary noise.")]
+        [Range(0.04f, 0.6f)] public float biomePatchNoiseFrequency = 0.16f;
+
+        [Tooltip("How strongly trees of the same prefab/species cluster into small natural groves within a biome (0 = uniform random, 1 = strong species stands).")]
+        [Range(0f, 1f)] public float speciesGroveCoherence = 0.65f;
+
+        [Tooltip("Apply subtle per-biome material color tinting to harmonize foliage palettes with the terrain (zero extra draw calls).")]
+        public bool enableBiomeColorHarmonization = true;
+
+        [Tooltip("Subtle color tint multiplier for Temperate biome trees.")]
+        public Color temperateTreeTint = new Color(0.95f, 0.98f, 0.92f, 1f);
+
+        [Tooltip("Subtle color tint multiplier for Rainforest / Jungle biome trees.")]
+        public Color rainforestTreeTint = new Color(0.92f, 1.00f, 0.90f, 1f);
+
+        [Tooltip("Subtle color tint multiplier for Dry / Savanna biome trees (softens bright yellow foliage so it blends naturally with terrain).")]
+        public Color dryBiomeTreeTint = new Color(0.84f, 0.86f, 0.72f, 1f);
+
+        [Tooltip("Subtle color tint multiplier for Cold / Boreal biome trees.")]
+        public Color coldBiomeTreeTint = new Color(0.90f, 0.96f, 0.96f, 1f);
 
         [Header("Density & Organic Clustering")]
         [Tooltip("Minimum target tree count per forest hex tile (before clearance/spacing rejection).")]
@@ -156,18 +202,37 @@ namespace TerraIncognita.World
         [Tooltip("World-space noise frequency controlling organic woodland edges and groves.")]
         [Range(0.1f, 2f)] public float clusterNoiseFrequency = 0.45f;
 
+        [Tooltip("How strongly tree density tapers off near outer non-forest boundaries so woodlands feather out softly instead of stopping abruptly.")]
+        [Range(0f, 1f)] public float edgeDensityFalloffStrength = 0.68f;
+
+        [Tooltip("Normalized radial distance (0-1) from an outer forest tile center where perimeter density falloff begins.")]
+        [Range(0.15f, 0.85f)] public float edgeFalloffStartRatio = 0.48f;
+
+        [Header("Stray Tree Pruning")]
+        [Tooltip("Remove awkward isolated single trees or tiny specks left out in open terrain after scatter and clearance checks.")]
+        public bool enableStrayTreePruning = true;
+
+        [Tooltip("Neighbor search radius (in tile radii) used to detect isolated stray trees.")]
+        [Range(0.25f, 1.5f)] public float strayTreeCheckRadiusInTileRadii = 0.78f;
+
+        [Tooltip("Minimum nearby trees within Stray Tree Check Radius required to keep a placed tree.")]
+        [Range(1, 5)] public int minNeighborsToKeepTree = 2;
+
         [Header("Cluster Bridging (Connect Nearby Forests)")]
         [Tooltip("Vegetate organic woodland corridors between nearby forest clusters so close clusters merge instead of looking isolated.")]
         public bool enableClusterBridging = true;
 
-        [Tooltip("Maximum center-to-center distance (in tile radii) between two forest tiles to bridge with vegetation (~1.73 = adjacent, ~3.5 = separated by 1 tile).")]
-        [Range(1.5f, 5.5f)] public float clusterBridgeMaxDistanceInTileRadii = 3.65f;
+        [Tooltip("Maximum center-to-center distance (in tile radii) between two forest tiles to bridge with vegetation (~1.73 = adjacent, ~2.45 = close neighbors without long narrow strips).")]
+        [Range(1.5f, 5.5f)] public float clusterBridgeMaxDistanceInTileRadii = 2.45f;
 
         [Tooltip("Half-width (in tile radii) of the organic wooded corridor scattered between two close forest tiles.")]
-        [Range(0.25f, 1.5f)] public float bridgeCorridorHalfWidthInTileRadii = 0.85f;
+        [Range(0.25f, 1.5f)] public float bridgeCorridorHalfWidthInTileRadii = 0.78f;
 
         [Tooltip("Target tree count scattered along each bridge corridor between close forest clusters (before spacing/clearance checks).")]
-        [Range(2, 36)] public int bridgeTreesPerLink = 14;
+        [Range(2, 36)] public int bridgeTreesPerLink = 8;
+
+        [Tooltip("Only draw corridor bridges between forest tiles that share the same dominant biome (prevents clashing strips between Dry and Rainforest).")]
+        public bool bridgeOnlyCompatibleBiomes = true;
 
         [Tooltip("Minimum number of adjacent forest tiles around a non-forest gap tile to fill the gap tile as continuous woodland.")]
         [Range(2, 5)] public int bridgeGapTileMinForestNeighbors = 2;
@@ -209,8 +274,33 @@ namespace TerraIncognita.World
         [Tooltip("Maximum subtle random tilt angle (degrees) away from vertical for organic posture.")]
         [Range(0f, 15f)] public float maxTiltAngleDegrees = 4.0f;
 
+        [Tooltip("Scale multiplier applied to trees on outer feathered forest edges (smaller border saplings create a natural domed silhouette).")]
+        [Range(0.45f, 1.0f)] public float edgeTreeScaleMultiplier = 0.74f;
+
+        [Tooltip("Low-frequency spatial scale variation across groves so pockets of mature and younger trees break up flat canopy tops.")]
+        [Range(0f, 0.4f)] public float clusterScaleNoiseStrength = 0.18f;
+
         [Tooltip("Depth (in tile radii) to sink the tree base into the terrain surface so trunks never float on hills.")]
-        [Range(0f, 0.15f)] public float groundSinkOffsetInTileRadii = 0.025f;
+        [Range(0f, 0.15f)] public float groundSinkOffsetInTileRadii = 0.038f;
+
+        [Header("Forest Floor Grounding & Ambient Occlusion (Shadowless)")]
+        [Tooltip("Bake subtle per-vertex canopy ambient occlusion into the terrain mesh underneath placed trees to ground them visually with shadows off (zero runtime draw-call cost).")]
+        public bool enableForestFloorAO = true;
+
+        [Tooltip("Radius (in tile radii) around each placed tree over which ground ambient darkening spreads.")]
+        [Range(0.2f, 1.5f)] public float forestFloorAORadiusInTileRadii = 0.75f;
+
+        [Tooltip("Accumulation rate controlling how quickly dense tree canopies reach full forest-floor occlusion.")]
+        [Range(0.1f, 2.0f)] public float forestFloorAODensityScale = 0.55f;
+
+        [Tooltip("Albedo darkening strength applied to the terrain surface underneath dense tree canopies.")]
+        [Range(0f, 0.65f)] public float forestFloorAODarkening = 0.28f;
+
+        [Tooltip("PBR ambient occlusion strength applied to the terrain surface underneath dense tree canopies.")]
+        [Range(0f, 1f)] public float forestFloorAOStrength = 0.55f;
+
+        [Tooltip("Subtle shadow tint applied to the shaded woodland floor beneath dense trees.")]
+        public Color forestFloorTint = new Color(0.76f, 0.80f, 0.72f, 1f);
 
         [Header("Terrain & Feature Clearance")]
         [Tooltip("Minimum terrain height above sea level (y = 0) required to place a tree.")]
@@ -274,8 +364,8 @@ namespace TerraIncognita.World
         [Header("Performance & GPU Instancing")]
         [Tooltip("Also render GPU-instanced trees in the Editor Scene View during Play Mode.")]
         public bool renderInSceneViewDuringPlayMode = true;
-        [Tooltip("Cast shadows from instanced trees.")]
-        public ShadowCastingMode shadowCastingMode = ShadowCastingMode.On;
+        [Tooltip("Cast shadows from instanced trees (Off recommended for high performance; use Forest Floor AO to ground trees).")]
+        public ShadowCastingMode shadowCastingMode = ShadowCastingMode.Off;
 
         [Tooltip("Receive shadows on instanced trees.")]
         public bool receiveShadows = true;

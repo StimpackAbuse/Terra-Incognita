@@ -58,6 +58,8 @@ namespace TerraIncognita.World
             public readonly float MountainRange;
             public readonly float CanyonPass;
             public readonly float CoastalCliff;
+            public readonly float CoastalCliffOffshore;
+            public readonly float CoastalHighland;
             public readonly float PolarGlacier;
             public readonly float Plateau;
             public readonly float Basin;
@@ -68,6 +70,8 @@ namespace TerraIncognita.World
                 float mountainRange,
                 float canyonPass,
                 float coastalCliff,
+                float coastalCliffOffshore,
+                float coastalHighland,
                 float polarGlacier,
                 float plateau,
                 float basin,
@@ -77,6 +81,8 @@ namespace TerraIncognita.World
                 MountainRange = mountainRange;
                 CanyonPass = canyonPass;
                 CoastalCliff = coastalCliff;
+                CoastalCliffOffshore = coastalCliffOffshore;
+                CoastalHighland = coastalHighland;
                 PolarGlacier = polarGlacier;
                 Plateau = plateau;
                 Basin = basin;
@@ -94,6 +100,8 @@ namespace TerraIncognita.World
         private float[,] mountainRangeMask;
         private float[,] canyonPassMask;
         private float[,] coastalCliffMask;
+        private float[,] coastalCliffOffshoreMask;
+        private float[,] coastalHighlandMask;
         private float[,] polarGlacierMask;
         private float[,] plateauMask;
         private float[,] basinMask;
@@ -124,6 +132,8 @@ namespace TerraIncognita.World
             mountainRangeMask = null;
             canyonPassMask = null;
             coastalCliffMask = null;
+            coastalCliffOffshoreMask = null;
+            coastalHighlandMask = null;
             polarGlacierMask = null;
             plateauMask = null;
             basinMask = null;
@@ -178,6 +188,8 @@ namespace TerraIncognita.World
             mountainRangeMask = new float[mapWidth, mapHeight];
             canyonPassMask = new float[mapWidth, mapHeight];
             coastalCliffMask = new float[mapWidth, mapHeight];
+            coastalCliffOffshoreMask = new float[mapWidth, mapHeight];
+            coastalHighlandMask = new float[mapWidth, mapHeight];
             polarGlacierMask = new float[mapWidth, mapHeight];
             plateauMask = new float[mapWidth, mapHeight];
             basinMask = new float[mapWidth, mapHeight];
@@ -1172,7 +1184,7 @@ namespace TerraIncognita.World
         {
             if (mountainRangeMask == null || mapWidth <= 0 || mapHeight <= 0)
             {
-                return new TerrainFeatureWeights(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f);
+                return new TerrainFeatureWeights(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f);
             }
 
             // Smooth periodic domain warp bends mountain ranges & passes into natural flowing curves
@@ -1193,6 +1205,8 @@ namespace TerraIncognita.World
                 out _,
                 out _,
                 out float cliff,
+                out float cliffOffshore,
+                out float highland,
                 out float glacier,
                 out float plateau,
                 out float basin,
@@ -1215,6 +1229,8 @@ namespace TerraIncognita.World
                     out _,
                     out _,
                     out _,
+                    out _,
+                    out _,
                     out _);
             }
             else
@@ -1224,6 +1240,8 @@ namespace TerraIncognita.World
                     worldZ,
                     out mountain,
                     out pass,
+                    out _,
+                    out _,
                     out _,
                     out _,
                     out _,
@@ -1245,6 +1263,8 @@ namespace TerraIncognita.World
                 mountain,
                 pass,
                 cliff,
+                cliffOffshore,
+                highland,
                 glacier,
                 plateau,
                 basin,
@@ -1258,6 +1278,8 @@ namespace TerraIncognita.World
             out float mountain,
             out float pass,
             out float cliff,
+            out float cliffOffshore,
+            out float highland,
             out float glacier,
             out float plateau,
             out float basin,
@@ -1282,6 +1304,8 @@ namespace TerraIncognita.World
             float mountainSum = 0f;
             float passSum = 0f;
             float cliffSum = 0f;
+            float cliffOffshoreSum = 0f;
+            float highlandSum = 0f;
             float glacierSum = 0f;
             float plateauSum = 0f;
             float basinSum = 0f;
@@ -1315,10 +1339,14 @@ namespace TerraIncognita.World
                     totalWeight += weight;
                     mountainSum += mountainRangeMask[column, row] * weight;
                     passSum += canyonPassMask[column, row] * weight;
+                    if (coastalCliffOffshoreMask != null)
+                        cliffOffshoreSum += coastalCliffOffshoreMask[column, row] * weight;
                     if (tiles != null && tiles[column, row].IsLand)
                     {
                         landTotalWeight += weight;
                         cliffSum += coastalCliffMask[column, row] * weight;
+                        if (coastalHighlandMask != null)
+                            highlandSum += coastalHighlandMask[column, row] * weight;
                     }
                     else if (tiles != null)
                     {
@@ -1342,6 +1370,8 @@ namespace TerraIncognita.World
                 mountain = 0f;
                 pass = 0f;
                 cliff = 0f;
+                cliffOffshore = 0f;
+                highland = 0f;
                 glacier = 0f;
                 plateau = 0f;
                 basin = 0f;
@@ -1354,12 +1384,19 @@ namespace TerraIncognita.World
             float inv = 1f / totalWeight;
             mountain = mountainSum * inv;
             pass = passSum * inv;
-            // Normalize coastal cliff weight over land tiles so it stays at full strength right up to the shoreline
+            // Normalize coastal cliff & highland weights over land tiles so they stay at full strength right up to the shoreline,
+            // and smoothly hand off to the offshore seabed mask out in open water so no underwater shoal or flat bench forms.
             cliff = landTotalWeight > 0.0001f ? cliffSum / landTotalWeight : 0f;
+            highland = landTotalWeight > 0.0001f ? highlandSum / landTotalWeight : 0f;
+            float rawOffshore = cliffOffshoreSum * inv;
+            float landPresence = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 0.15f, landTotalWeight));
+            cliffOffshore = Mathf.Lerp(rawOffshore, cliff, landPresence);
             if (lakeWaterWeight > 0.001f && lakeWaterWeight > openOceanWeight)
             {
                 float lakeDominance = Mathf.Clamp01(lakeWaterWeight / (lakeWaterWeight + openOceanWeight + 0.001f));
                 cliff *= 1f - lakeDominance;
+                cliffOffshore *= 1f - lakeDominance;
+                highland *= 1f - lakeDominance;
             }
             glacier = glacierSum * inv;
             plateau = plateauSum * inv;

@@ -278,6 +278,16 @@ namespace TerraIncognita.World
             else
                 Array.Clear(coastalCliffMask, 0, coastalCliffMask.Length);
 
+            if (coastalHighlandMask == null)
+                coastalHighlandMask = new float[mapWidth, mapHeight];
+            else
+                Array.Clear(coastalHighlandMask, 0, coastalHighlandMask.Length);
+
+            if (coastalCliffOffshoreMask == null)
+                coastalCliffOffshoreMask = new float[mapWidth, mapHeight];
+            else
+                Array.Clear(coastalCliffOffshoreMask, 0, coastalCliffOffshoreMask.Length);
+
             coastalCliffTileCount = 0;
             ClassifyOpenOceanTiles();
             CollectRiverMouthPositions();
@@ -463,6 +473,335 @@ namespace TerraIncognita.World
                     float strength = Mathf.Lerp(0.72f, 1f, Mathf.SmoothStep(0.15f, 0.95f, scoreGrid[c, r]));
                     coastalCliffMask[c, r] = strength;
                     coastalCliffTileCount++;
+                }
+            }
+
+            // 5. Extend a broad, gently-tapering inland highland shelf behind coastal cliff rims
+            //    so cliffs form natural coastal tablelands/headlands instead of narrow coastal ridges,
+            //    and propagate an offshore seabed suppression mask so the seabed stays flat below the cliff.
+            if (coastalCliffTileCount > 0)
+            {
+                GenerateCoastalHighlandShelf(selectedGrid, cfg, riverExclWorld);
+                GenerateCoastalCliffOffshoreSeabed(selectedGrid);
+            }
+        }
+
+        private void GenerateCoastalCliffOffshoreSeabed(bool[,] selectedCliffGrid)
+        {
+            if (coastalCliffOffshoreMask == null)
+                coastalCliffOffshoreMask = new float[mapWidth, mapHeight];
+            else
+                Array.Clear(coastalCliffOffshoreMask, 0, coastalCliffOffshoreMask.Length);
+
+            var hopDist = new int[mapWidth, mapHeight];
+            var seedStrength = new float[mapWidth, mapHeight];
+            var queue = new Queue<Vector2Int>();
+
+            for (int r = 0; r < mapHeight; r++)
+            {
+                for (int c = 0; c < mapWidth; c++)
+                {
+                    if (selectedCliffGrid[c, r])
+                    {
+                        hopDist[c, r] = 0;
+                        seedStrength[c, r] = coastalCliffMask[c, r];
+                        coastalCliffOffshoreMask[c, r] = coastalCliffMask[c, r];
+                        queue.Enqueue(new Vector2Int(c, r));
+                    }
+                    else
+                    {
+                        hopDist[c, r] = -1;
+                    }
+                }
+            }
+
+            const int maxOffshoreHops = 3;
+            float[] hopFalloff = { 1f, 0.95f, 0.60f, 0.24f };
+
+            while (queue.Count > 0)
+            {
+                Vector2Int cur = queue.Dequeue();
+                int nextHop = hopDist[cur.x, cur.y] + 1;
+                if (nextHop > maxOffshoreHops)
+                    continue;
+
+                float curStrength = seedStrength[cur.x, cur.y];
+                List<Vector2Int> neighbors = GetNeighbors(cur.x, cur.y);
+                for (int i = 0; i < neighbors.Count; i++)
+                {
+                    Vector2Int n = neighbors[i];
+                    if (tiles[n.x, n.y].IsLand || openOceanTiles == null || !openOceanTiles[n.x, n.y])
+                        continue;
+
+                    float candidateWeight = curStrength * hopFalloff[nextHop];
+                    // Soften on water tiles directly bordering a non-cliff beach so beaches remain gentle
+                    List<Vector2Int> waterNeighbors = GetNeighbors(n.x, n.y);
+                    for (int j = 0; j < waterNeighbors.Count; j++)
+                    {
+                        Vector2Int wn = waterNeighbors[j];
+                        if (tiles[wn.x, wn.y].IsLand && !selectedCliffGrid[wn.x, wn.y])
+                        {
+                            candidateWeight *= 0.5f;
+                            break;
+                        }
+                    }
+
+                    if (hopDist[n.x, n.y] < 0)
+                    {
+                        hopDist[n.x, n.y] = nextHop;
+                        seedStrength[n.x, n.y] = curStrength;
+                        coastalCliffOffshoreMask[n.x, n.y] = candidateWeight;
+                        queue.Enqueue(n);
+                    }
+                    else if (hopDist[n.x, n.y] == nextHop && candidateWeight > coastalCliffOffshoreMask[n.x, n.y])
+                    {
+                        seedStrength[n.x, n.y] = Mathf.Max(seedStrength[n.x, n.y], curStrength);
+                        coastalCliffOffshoreMask[n.x, n.y] = candidateWeight;
+                    }
+                }
+            }
+        }
+
+        private void GenerateCoastalHighlandShelf(
+            bool[,] selectedCliffGrid,
+            CoastalGenerationSettings cfg,
+            float riverExclWorld)
+        {
+            if (coastalHighlandMask == null)
+                coastalHighlandMask = new float[mapWidth, mapHeight];
+            else
+                Array.Clear(coastalHighlandMask, 0, coastalHighlandMask.Length);
+
+            if (coastalCliffOffshoreMask == null)
+                coastalCliffOffshoreMask = new float[mapWidth, mapHeight];
+            else
+                Array.Clear(coastalCliffOffshoreMask, 0, coastalCliffOffshoreMask.Length);
+
+            // Guard against zero-initialized fields when upgrading an existing open scene
+            bool uninitialized = cfg.cliffInlandExtentTiles <= 0;
+            float extentTiles = uninitialized ? 4f : Mathf.Clamp(cfg.cliffInlandExtentTiles, 1, 10);
+            float plateauTiles = uninitialized ? 1.6f : Mathf.Clamp(cfg.cliffInlandPlateauTiles, 0f, 5f);
+            float noiseVar = uninitialized ? 0.35f : Mathf.Clamp(cfg.cliffInlandNoiseVariation, 0f, 0.7f);
+            float slopeExp = cfg.cliffInlandSlopeExponent > 0.01f
+                ? Mathf.Clamp(cfg.cliffInlandSlopeExponent, 0.5f, 2.5f)
+                : 1.25f;
+            int smoothPasses = uninitialized ? 2 : Mathf.Clamp(cfg.cliffInlandSmoothingPasses, 0, 4);
+
+            // Mark non-cliff shoreline tiles (beaches and lake shores) so inland highlands
+            // never accidentally raise gentle beaches or lake banks into cliffs.
+            var isNonCliffShoreline = new bool[mapWidth, mapHeight];
+            for (int r = 0; r < mapHeight; r++)
+            {
+                for (int c = 0; c < mapWidth; c++)
+                {
+                    if (!tiles[c, r].IsLand || selectedCliffGrid[c, r])
+                        continue;
+
+                    List<Vector2Int> neighbors = GetNeighbors(c, r);
+                    for (int i = 0; i < neighbors.Count; i++)
+                    {
+                        Vector2Int n = neighbors[i];
+                        if (!tiles[n.x, n.y].IsLand)
+                        {
+                            isNonCliffShoreline[c, r] = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            float hexStep = Mathf.Max(0.001f, Mathf.Sqrt(3f) * tileRadius);
+            int maxHops = Mathf.CeilToInt(extentTiles * (1f + noiseVar)) + 2;
+
+            var distTiles = new float[mapWidth, mapHeight];
+            var hopCount = new int[mapWidth, mapHeight];
+            var seedX = new float[mapWidth, mapHeight];
+            var seedZ = new float[mapWidth, mapHeight];
+            var seedStrength = new float[mapWidth, mapHeight];
+            var queue = new Queue<Vector2Int>();
+
+            for (int r = 0; r < mapHeight; r++)
+            {
+                for (int c = 0; c < mapWidth; c++)
+                {
+                    if (selectedCliffGrid[c, r])
+                    {
+                        Vector3 center = GetTileCenter(c, r, 0f);
+                        distTiles[c, r] = 0f;
+                        hopCount[c, r] = 0;
+                        seedX[c, r] = center.x;
+                        seedZ[c, r] = center.z;
+                        seedStrength[c, r] = coastalCliffMask[c, r];
+                        queue.Enqueue(new Vector2Int(c, r));
+                    }
+                    else
+                    {
+                        distTiles[c, r] = float.PositiveInfinity;
+                        hopCount[c, r] = -1;
+                    }
+                }
+            }
+
+            // Propagate land-connected Euclidean distance from the nearest coastal cliff rim
+            while (queue.Count > 0)
+            {
+                Vector2Int cur = queue.Dequeue();
+                int curHops = hopCount[cur.x, cur.y];
+                if (curHops >= maxHops)
+                    continue;
+
+                float curSeedX = seedX[cur.x, cur.y];
+                float curSeedZ = seedZ[cur.x, cur.y];
+                float curStrength = seedStrength[cur.x, cur.y];
+
+                List<Vector2Int> neighbors = GetNeighbors(cur.x, cur.y);
+                for (int i = 0; i < neighbors.Count; i++)
+                {
+                    Vector2Int n = neighbors[i];
+                    if (selectedCliffGrid[n.x, n.y] || isNonCliffShoreline[n.x, n.y])
+                        continue;
+
+                    HexTile nTile = tiles[n.x, n.y];
+                    if (!nTile.IsLand || nTile.IsGlacier || nTile.HasRiver)
+                    {
+                        continue;
+                    }
+
+                    Vector3 nCenter = GetTileCenter(n.x, n.y, 0f);
+                    float dx = Mathf.Abs(nCenter.x - curSeedX);
+                    dx = Mathf.Min(dx, worldWidth - dx);
+                    float dz = nCenter.z - curSeedZ;
+                    float candDist = Mathf.Sqrt(dx * dx + dz * dz) / hexStep;
+
+                    if (candDist + 0.001f < distTiles[n.x, n.y])
+                    {
+                        distTiles[n.x, n.y] = candDist;
+                        hopCount[n.x, n.y] = curHops + 1;
+                        seedX[n.x, n.y] = curSeedX;
+                        seedZ[n.x, n.y] = curSeedZ;
+                        seedStrength[n.x, n.y] = curStrength;
+                        queue.Enqueue(n);
+                    }
+                }
+            }
+
+            // Evaluate plateau + gentle inland falloff profile with organic noise & feature attenuation
+            for (int r = 0; r < mapHeight; r++)
+            {
+                for (int c = 0; c < mapWidth; c++)
+                {
+                    if (selectedCliffGrid[c, r])
+                    {
+                        coastalHighlandMask[c, r] = coastalCliffMask[c, r];
+                        continue;
+                    }
+
+                    float d = distTiles[c, r];
+                    if (float.IsPositiveInfinity(d))
+                        continue;
+
+                    Vector3 center = GetTileCenter(c, r, 0f);
+                    float noiseSample = cliffNoise != null
+                        ? Noise01(cliffNoise, center.x * 0.85f + 17.3f, center.z * 0.85f - 11.7f)
+                        : 0.5f;
+                    float localExtent = Mathf.Max(1.2f, extentTiles * (1f + (noiseSample - 0.5f) * 2f * noiseVar));
+                    float localPlateau = Mathf.Min(
+                        plateauTiles * (1f + (noiseSample - 0.5f) * noiseVar),
+                        localExtent * 0.65f);
+
+                    if (d >= localExtent)
+                        continue;
+
+                    float profile;
+                    if (d <= localPlateau)
+                    {
+                        profile = 1f;
+                    }
+                    else
+                    {
+                        float falloffT = Mathf.Clamp01((d - localPlateau) / Mathf.Max(0.25f, localExtent - localPlateau));
+                        float smoothFalloff = 1f - falloffT * falloffT * (3f - 2f * falloffT);
+                        profile = Mathf.Pow(smoothFalloff, slopeExp);
+                    }
+
+                    float attenuation = 1f;
+                    bool adjRiver = false;
+                    bool adjBeach = false;
+                    List<Vector2Int> neighbors = GetNeighbors(c, r);
+                    for (int i = 0; i < neighbors.Count; i++)
+                    {
+                        Vector2Int n = neighbors[i];
+                        if (tiles[n.x, n.y].HasRiver)
+                            adjRiver = true;
+                        if (isNonCliffShoreline[n.x, n.y])
+                            adjBeach = true;
+                    }
+
+                    if (adjRiver)
+                        attenuation *= 0.45f;
+                    if (adjBeach)
+                        attenuation *= 0.55f;
+                    if (cfg.excludeNearRiverMouths && riverExclWorld > 0.001f &&
+                        IsNearRiverMouth(center.x, center.z, riverExclWorld * 1.25f))
+                    {
+                        attenuation *= 0.35f;
+                    }
+
+                    float lowFeature = 0f;
+                    if (wetlandMask != null)
+                        lowFeature = Mathf.Max(lowFeature, wetlandMask[c, r]);
+                    if (basinMask != null)
+                        lowFeature = Mathf.Max(lowFeature, basinMask[c, r]);
+                    if (lowFeature > 0.01f)
+                        attenuation *= 1f - Mathf.Clamp01(lowFeature) * 0.85f;
+
+                    coastalHighlandMask[c, r] = Mathf.Clamp01(seedStrength[c, r] * profile * attenuation);
+                }
+            }
+
+            // Smooth interior highland mask so the headland shelf rolls gently into the interior
+            if (smoothPasses > 0)
+            {
+                var buffer = new float[mapWidth, mapHeight];
+                for (int pass = 0; pass < smoothPasses; pass++)
+                {
+                    Array.Copy(coastalHighlandMask, buffer, coastalHighlandMask.Length);
+                    for (int r = 0; r < mapHeight; r++)
+                    {
+                        for (int c = 0; c < mapWidth; c++)
+                        {
+                            if (selectedCliffGrid[c, r])
+                            {
+                                buffer[c, r] = Mathf.Max(coastalHighlandMask[c, r], coastalCliffMask[c, r]);
+                                continue;
+                            }
+
+                            HexTile tile = tiles[c, r];
+                            if (!tile.IsLand || tile.IsGlacier || tile.HasRiver ||
+                                isNonCliffShoreline[c, r])
+                            {
+                                buffer[c, r] = 0f;
+                                continue;
+                            }
+
+                            float sum = coastalHighlandMask[c, r] * 4f;
+                            float weightSum = 4f;
+                            List<Vector2Int> neighbors = GetNeighbors(c, r);
+                            for (int i = 0; i < neighbors.Count; i++)
+                            {
+                                Vector2Int n = neighbors[i];
+                                if (!tiles[n.x, n.y].IsLand)
+                                    continue;
+                                sum += coastalHighlandMask[n.x, n.y];
+                                weightSum += 1f;
+                            }
+
+                            float avg = sum / weightSum;
+                            buffer[c, r] = Mathf.Lerp(coastalHighlandMask[c, r], avg, 0.55f);
+                        }
+                    }
+
+                    Array.Copy(buffer, coastalHighlandMask, coastalHighlandMask.Length);
                 }
             }
         }

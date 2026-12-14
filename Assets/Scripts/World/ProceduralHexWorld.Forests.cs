@@ -169,12 +169,14 @@ namespace TerraIncognita.World
             public readonly float X;
             public readonly float Z;
             public readonly float Spacing;
+            public readonly float CanopyRadius;
 
-            public SpatialTreePoint(float x, float z, float spacing)
+            public SpatialTreePoint(float x, float z, float spacing, float canopyRadius)
             {
                 X = x;
                 Z = z;
                 Spacing = spacing;
+                CanopyRadius = canopyRadius;
             }
         }
 
@@ -551,6 +553,10 @@ namespace TerraIncognita.World
             if (forestTileCount == 0)
                 return;
 
+            // Smooth tile biomes across contiguous woodland patches so neighboring forest tiles
+            // form cohesive woodlands instead of abrupt species clashes
+            SmoothTileBiomesForCoherence(isForestTile, tileBiomes, cfg);
+
             // Spatial hash grid for Poisson-disc minimum spacing (periodic along X)
             float baseMinSpacing = Mathf.Max(0.05f, cfg.minTreeSpacingInTileRadii * tileRadius);
             float cellSize = Mathf.Max(0.08f, baseMinSpacing);
@@ -647,6 +653,7 @@ namespace TerraIncognita.World
                         // Smoothly expand radius toward neighboring forest tiles so borders fuse,
                         // and organically feather outer boundaries so edges aren't geometric hexes.
                         float maxRadius;
+                        float edgeProgress = 0f;
                         if (forestNeighborAlignment > 0.45f)
                         {
                             float blend = Mathf.InverseLerp(0.45f, 0.92f, forestNeighborAlignment);
@@ -666,6 +673,21 @@ namespace TerraIncognita.World
 
                         float radialU = (float)rng.NextDouble();
                         float r = Mathf.Sqrt(radialU) * maxRadius;
+
+                        // Organic density falloff toward outer non-forest boundaries
+                        if (forestNeighborAlignment <= 0.45f && maxRadius > 0.001f)
+                        {
+                            float normalizedR = r / maxRadius;
+                            float outerExposure = 1f - Mathf.Clamp01(forestNeighborAlignment / 0.45f);
+                            float falloffStart = Mathf.Clamp(cfg.edgeFalloffStartRatio, 0.1f, 0.9f);
+                            edgeProgress = Mathf.InverseLerp(falloffStart, 1f, normalizedR) * outerExposure;
+                            if (cfg.edgeDensityFalloffStrength > 0.001f && edgeProgress > 0f)
+                            {
+                                float rejectChance = edgeProgress * edgeProgress * Mathf.Clamp01(cfg.edgeDensityFalloffStrength);
+                                if ((float)rng.NextDouble() < rejectChance)
+                                    continue;
+                            }
+                        }
 
                         float worldX = WrapCanonicalX(tileCenter.x + dirX * r);
                         float worldZ = tileCenter.z + dirZ * r;
@@ -687,10 +709,12 @@ namespace TerraIncognita.World
                                 continue;
                         }
 
+                        float coreWeight = Mathf.Clamp01(1f - edgeProgress);
                         if (TryPlaceSingleTree(
                                 worldX,
                                 worldZ,
                                 tileBiome,
+                                coreWeight,
                                 heightGrid,
                                 curvedRiverSegments,
                                 cfg,
@@ -751,6 +775,14 @@ namespace TerraIncognita.World
 
             if (totalForestTreeCount == 0)
                 return;
+
+            // Prune isolated stray single trees / tiny specks left out in open terrain
+            if (cfg.enableStrayTreePruning && cfg.minNeighborsToKeepTree > 0)
+            {
+                PruneStrayTrees(chunkTrees, ref spatialGrid, hashGridCols, cellSize, baseMinSpacing, cfg);
+                if (totalForestTreeCount == 0)
+                    return;
+            }
 
             forestNavSpatialGrid = spatialGrid;
             forestNavGridCols = hashGridCols;
@@ -972,17 +1004,25 @@ namespace TerraIncognita.World
             if (!hasActiveForestVegetation || chunkForestData.Count == 0 || loadedChunks.Count == 0)
                 return;
 
-            if (renderCamera == null)
-                renderCamera = targetCamera != null ? targetCamera : Camera.main;
-            if (renderCamera == null)
-                return;
-
             ForestVegetationSettings cfg = GetForestSettings();
             if (!cfg.enableForestVegetation)
                 return;
 
-            GeometryUtility.CalculateFrustumPlanes(renderCamera, forestFrustumPlanes);
-            Vector3 cameraPos = renderCamera.transform.position;
+            // In Play Mode when rendering in Scene View too, pass camera = null to DrawMeshInstanced
+            // so Unity submits the instanced trees BEFORE both Game View and Scene View shadow passes.
+            bool renderToAllCameras = Application.isPlaying && cfg.renderInSceneViewDuringPlayMode;
+            Camera cullCamera = renderCamera != null
+                ? renderCamera
+                : (targetCamera != null ? targetCamera : Camera.main);
+            if (cullCamera == null)
+                return;
+
+            Camera drawCamera = renderToAllCameras ? null : cullCamera;
+            bool useFrustumCulling = !renderToAllCameras;
+            if (useFrustumCulling)
+                GeometryUtility.CalculateFrustumPlanes(cullCamera, forestFrustumPlanes);
+
+            Vector3 cameraPos = cullCamera.transform.position;
             float maxRenderDistSq = cfg.maxRenderDistance > 0.01f
                 ? cfg.maxRenderDistance * cfg.maxRenderDistance
                 : float.PositiveInfinity;
@@ -1023,7 +1063,7 @@ namespace TerraIncognita.World
                 if (distSq > maxRenderDistSq)
                     continue;
 
-                if (!GeometryUtility.TestPlanesAABB(forestFrustumPlanes, worldBounds))
+                if (useFrustumCulling && !GeometryUtility.TestPlanesAABB(forestFrustumPlanes, worldBounds))
                     continue;
 
                 float dist = Mathf.Sqrt(distSq);
@@ -1056,7 +1096,7 @@ namespace TerraIncognita.World
                                 shadowMode,
                                 receiveShadows,
                                 layer,
-                                renderCamera);
+                                drawCamera);
                         }
                     }
                 }
@@ -1085,7 +1125,7 @@ namespace TerraIncognita.World
                             shadowMode,
                             receiveShadows,
                             layer,
-                            renderCamera);
+                            drawCamera);
                     }
                 }
             }
@@ -1114,17 +1154,22 @@ namespace TerraIncognita.World
             snowVariantPrefabIndices.Clear();
             instancedSnowMaterial = null;
 
-            var prefabToIndex = new Dictionary<GameObject, int>();
-            var instancedMaterialCache = new Dictionary<Material, Material>();
+            var prefabToIndex = new Dictionary<(GameObject, ForestBiomeCategory), int>();
+            var instancedMaterialCache = new Dictionary<(Material, ForestBiomeCategory), Material>();
 
-            RegisterBiomePrefabs(ForestBiomeCategory.Rainforest, cfg.rainforestTreePrefabs, prefabToIndex, instancedMaterialCache);
-            RegisterBiomePrefabs(ForestBiomeCategory.Dry, cfg.dryBiomeTreePrefabs, prefabToIndex, instancedMaterialCache);
-            RegisterBiomePrefabs(ForestBiomeCategory.Cold, cfg.coldBiomeTreePrefabs, prefabToIndex, instancedMaterialCache);
-            RegisterBiomePrefabs(ForestBiomeCategory.Temperate, cfg.temperateTreePrefabs, prefabToIndex, instancedMaterialCache);
+            RegisterBiomePrefabs(ForestBiomeCategory.Rainforest, cfg.rainforestTreePrefabs, cfg, prefabToIndex, instancedMaterialCache);
+            RegisterBiomePrefabs(ForestBiomeCategory.Dry, cfg.dryBiomeTreePrefabs, cfg, prefabToIndex, instancedMaterialCache);
+            RegisterBiomePrefabs(ForestBiomeCategory.Cold, cfg.coldBiomeTreePrefabs, cfg, prefabToIndex, instancedMaterialCache);
+            RegisterBiomePrefabs(ForestBiomeCategory.Temperate, cfg.temperateTreePrefabs, cfg, prefabToIndex, instancedMaterialCache);
 
             if (cfg.applySnowMaterialOnSnowBiome && cfg.snowTreeMaterial != null)
             {
-                instancedSnowMaterial = GetOrCreateInstancedMaterial(cfg.snowTreeMaterial, instancedMaterialCache);
+                instancedSnowMaterial = GetOrCreateInstancedMaterial(
+                    cfg.snowTreeMaterial,
+                    ForestBiomeCategory.Cold,
+                    Color.white,
+                    false,
+                    instancedMaterialCache);
             }
 
             return compiledTreePrefabs.Count > 0;
@@ -1134,6 +1179,7 @@ namespace TerraIncognita.World
             float worldX,
             float worldZ,
             ForestBiomeCategory fallbackBiome,
+            float coreWeight,
             TerrainHeightGrid heightGrid,
             List<CurvedRiverSegment> curvedRiverSegments,
             ForestVegetationSettings cfg,
@@ -1229,6 +1275,8 @@ namespace TerraIncognita.World
 
             ForestBiomeCategory treeBiome = ClassifyForestBiomeAtPoint(
                 localTile,
+                worldX,
+                worldZ,
                 blendedTemp,
                 blendedHumidity,
                 fallbackBiome,
@@ -1238,7 +1286,7 @@ namespace TerraIncognita.World
             if (HasNearbyTree(spatialGrid, hashGridCols, cellSize, worldX, worldZ, treeSpacing))
                 return false;
 
-            int prefabIndex = PickTreePrefabIndex(treeBiome, rng);
+            int prefabIndex = PickTreePrefabIndex(treeBiome, worldX, worldZ, cfg, rng);
             if (prefabIndex < 0)
                 return false;
 
@@ -1255,9 +1303,22 @@ namespace TerraIncognita.World
                 : 1f;
             baseScale *= cfg.globalScaleMultiplier * GetBiomeScaleMultiplier(treeBiome, cfg);
 
+            // Domed woodland profile: outer perimeter trees are slightly smaller than mature interior trees
+            float edgeScale = Mathf.Lerp(Mathf.Clamp(cfg.edgeTreeScaleMultiplier, 0.4f, 1f), 1f, Mathf.Clamp01(coreWeight));
+            // Subtle macro grove height variation to break up flat canopies
+            float clusterScaleMod = 1f;
+            if (cfg.clusterScaleNoiseStrength > 0.001f)
+            {
+                float scaleNoise = EvaluatePeriodicForestNoise(
+                    worldX - 41.3f,
+                    worldZ + 17.9f,
+                    Mathf.Max(0.06f, cfg.clusterNoiseFrequency * 0.65f));
+                clusterScaleMod = 1f + (scaleNoise - 0.5f) * 2f * cfg.clusterScaleNoiseStrength;
+            }
+
             float uniformVar = Mathf.Lerp(minScaleVar, maxScaleVar, (float)rng.NextDouble());
             float widthVar = Mathf.Lerp(minCanopyVar, maxCanopyVar, (float)rng.NextDouble());
-            float scaleY = baseScale * uniformVar;
+            float scaleY = baseScale * uniformVar * edgeScale * clusterScaleMod;
             float scaleXZ = scaleY * widthVar;
             var scale = new Vector3(scaleXZ, scaleY, scaleXZ);
 
@@ -1273,7 +1334,9 @@ namespace TerraIncognita.World
             float snappedY = surfaceHeight - groundSink - prefabData.NativeMinY * scaleY;
             var position = new Vector3(worldX, snappedY, worldZ);
 
-            InsertSpatialTreePoint(spatialGrid, hashGridCols, cellSize, worldX, worldZ, treeSpacing);
+            float estimatedHeight = Mathf.Max(0.1f, prefabData.NativeHeight * scaleY);
+            float estimatedRadius = prefabData.NativeHeight * scaleXZ * 0.5f;
+            InsertSpatialTreePoint(spatialGrid, hashGridCols, cellSize, worldX, worldZ, treeSpacing, estimatedRadius);
 
             int chunkX = Mathf.Clamp(
                 Mathf.FloorToInt((worldX + worldWidth * 0.5f) / actualChunkWidth),
@@ -1291,8 +1354,6 @@ namespace TerraIncognita.World
                 chunkTrees.Add(chunkKey, list);
             }
 
-            float estimatedHeight = Mathf.Max(0.1f, prefabData.NativeHeight * scaleY);
-            float estimatedRadius = prefabData.NativeHeight * scaleXZ * 0.5f;
             Matrix4x4 rootMatrix = Matrix4x4.TRS(position, rotation, scale);
             list.Add(new PlacedTreeInstance(
                 prefabIndex,
@@ -1362,19 +1423,31 @@ namespace TerraIncognita.World
 
                         List<Vector2Int> neighbors = GetNeighbors(col, row);
                         int forestNeighborCount = 0;
-                        ForestBiomeCategory dominantBiome = ForestBiomeCategory.Temperate;
+                        int countTemp = 0, countRain = 0, countDry = 0, countCold = 0;
                         for (int n = 0; n < neighbors.Count; n++)
                         {
                             Vector2Int nb = neighbors[n];
                             if (isForestTile[nb.x, nb.y])
                             {
                                 forestNeighborCount++;
-                                dominantBiome = tileBiomes[nb.x, nb.y];
+                                switch (tileBiomes[nb.x, nb.y])
+                                {
+                                    case ForestBiomeCategory.Rainforest: countRain++; break;
+                                    case ForestBiomeCategory.Dry: countDry++; break;
+                                    case ForestBiomeCategory.Cold: countCold++; break;
+                                    default: countTemp++; break;
+                                }
                             }
                         }
 
                         if (forestNeighborCount < minNeighbors)
                             continue;
+
+                        ForestBiomeCategory dominantBiome = ForestBiomeCategory.Temperate;
+                        int bestCount = countTemp;
+                        if (countRain > bestCount) { bestCount = countRain; dominantBiome = ForestBiomeCategory.Rainforest; }
+                        if (countDry > bestCount) { bestCount = countDry; dominantBiome = ForestBiomeCategory.Dry; }
+                        if (countCold > bestCount) { dominantBiome = ForestBiomeCategory.Cold; }
 
                         Vector3 center = GetTileCenter(col, row, 0f);
                         float neighborFill = Mathf.Clamp01(forestNeighborCount / 3f);
@@ -1393,11 +1466,13 @@ namespace TerraIncognita.World
                             float r = Mathf.Sqrt((float)rng.NextDouble()) * gapRadius;
                             float worldX = WrapCanonicalX(center.x + Mathf.Cos(angle) * r);
                             float worldZ = center.z + Mathf.Sin(angle) * r;
+                            float gapCoreWeight = Mathf.Lerp(0.95f, 0.65f, r / Mathf.Max(0.01f, gapRadius));
 
                             if (TryPlaceSingleTree(
                                     worldX,
                                     worldZ,
                                     dominantBiome,
+                                    gapCoreWeight,
                                     heightGrid,
                                     curvedRiverSegments,
                                     cfg,
@@ -1482,22 +1557,35 @@ namespace TerraIncognita.World
                             float perpZ = dx / dist;
                             ForestBiomeCategory biomeB = tileBiomes[colB, rowB];
 
+                            if (cfg.bridgeOnlyCompatibleBiomes && biomeA != biomeB)
+                                continue;
+
                             int maxAttempts = treesPerLink * candidatesPerTree;
                             int placed = 0;
 
                             for (int attempt = 0; attempt < maxAttempts && placed < treesPerLink; attempt++)
                             {
-                                float t = Mathf.Lerp(0.08f, 0.92f, (float)rng.NextDouble());
+                                float t = Mathf.Lerp(0.10f, 0.90f, (float)rng.NextDouble());
                                 // Triangular distribution: denser along centerline, organically feathered at edges
-                                float lateral = ((float)rng.NextDouble() + (float)rng.NextDouble() - 1f) * corridorHalfWidth;
+                                float lateralNorm = (float)rng.NextDouble() + (float)rng.NextDouble() - 1f;
+                                float absLateral = Mathf.Abs(lateralNorm);
+                                if (cfg.edgeDensityFalloffStrength > 0.001f &&
+                                    (float)rng.NextDouble() < absLateral * absLateral * cfg.edgeDensityFalloffStrength * 0.65f)
+                                {
+                                    continue;
+                                }
+
+                                float lateral = lateralNorm * corridorHalfWidth;
                                 float worldX = WrapCanonicalX(centerA.x + dx * t + perpX * lateral);
                                 float worldZ = centerA.z + dz * t + perpZ * lateral;
+                                float bridgeCoreWeight = Mathf.Lerp(0.88f, 0.52f, absLateral);
 
                                 ForestBiomeCategory fallbackBiome = t < 0.5f ? biomeA : biomeB;
                                 if (TryPlaceSingleTree(
                                         worldX,
                                         worldZ,
                                         fallbackBiome,
+                                        bridgeCoreWeight,
                                         heightGrid,
                                         curvedRiverSegments,
                                         cfg,
@@ -1572,33 +1660,344 @@ namespace TerraIncognita.World
 
         private ForestBiomeCategory ClassifyForestBiomeAtPoint(
             HexTile localTile,
+            float worldX,
+            float worldZ,
             float temperature,
             float humidity,
             ForestBiomeCategory fallbackBiome,
             ForestVegetationSettings cfg)
         {
-            if (localTile.Feature == ProceduralHexFeature.Jungle ||
-                (temperature >= cfg.rainforestMinTemperature && humidity >= cfg.rainforestMinHumidity))
-            {
-                return ForestBiomeCategory.Rainforest;
-            }
-
+            // Strong terrain-locked extremes always stay true to their ground
             if (localTile.Terrain == ProceduralHexTerrain.Snow ||
-                localTile.Terrain == ProceduralHexTerrain.Tundra ||
-                temperature <= cfg.coldBiomeMaxTemperature)
+                localTile.Terrain == ProceduralHexTerrain.Tundra)
             {
                 return ForestBiomeCategory.Cold;
             }
 
-            if (localTile.Terrain == ProceduralHexTerrain.Desert ||
-                (temperature >= cfg.dryBiomeMinTemperature && humidity <= cfg.dryBiomeMaxHumidity))
+            if (localTile.Terrain == ProceduralHexTerrain.Desert)
             {
                 return ForestBiomeCategory.Dry;
             }
 
-            return fallbackBiome == ForestBiomeCategory.Rainforest && temperature >= cfg.rainforestMinTemperature - 0.05f
-                ? ForestBiomeCategory.Rainforest
-                : ForestBiomeCategory.Temperate;
+            // Low-frequency organic patch noise so biome boundaries wind smoothly in groves
+            // instead of snapping along rigid lines or hex edges
+            float patchFreq = Mathf.Max(0.04f, cfg.biomePatchNoiseFrequency);
+            float patchStrength = Mathf.Clamp(cfg.biomePatchNoiseStrength, 0f, 0.2f);
+            float tempNoise = (EvaluatePeriodicForestNoise(worldX + 17.3f, worldZ - 43.1f, patchFreq) - 0.5f) * 2f * patchStrength;
+            float humNoise = (EvaluatePeriodicForestNoise(worldX - 61.9f, worldZ + 29.7f, patchFreq) - 0.5f) * 2f * patchStrength;
+            float tempN = Mathf.Clamp01(temperature + tempNoise);
+            float humN = Mathf.Clamp01(humidity + humNoise);
+
+            float tw = Mathf.Max(0.01f, cfg.biomeTransitionWidth);
+
+            float rainforestScore =
+                SmoothStep01(cfg.rainforestMinTemperature - tw, cfg.rainforestMinTemperature + tw, tempN) *
+                SmoothStep01(cfg.rainforestMinHumidity - tw, cfg.rainforestMinHumidity + tw, humN);
+
+            float coldScore = 1f - SmoothStep01(
+                cfg.coldBiomeMaxTemperature - tw,
+                cfg.coldBiomeMaxTemperature + tw,
+                tempN);
+
+            float dryScore =
+                SmoothStep01(cfg.dryBiomeMinTemperature - tw, cfg.dryBiomeMinTemperature + tw, tempN) *
+                (1f - SmoothStep01(cfg.dryBiomeMaxHumidity - tw, cfg.dryBiomeMaxHumidity + tw, humN));
+
+            float temperateScore = Mathf.Clamp01(
+                1f - Mathf.Max(rainforestScore, Mathf.Max(coldScore, dryScore)));
+
+            // Woodland coherence bonus keeps contiguous woodlands visually unified
+            float coherenceBonus = Mathf.Clamp01(cfg.woodlandBiomeCoherence) * 0.60f;
+            switch (fallbackBiome)
+            {
+                case ForestBiomeCategory.Rainforest: rainforestScore += coherenceBonus; break;
+                case ForestBiomeCategory.Cold: coldScore += coherenceBonus; break;
+                case ForestBiomeCategory.Dry: dryScore += coherenceBonus; break;
+                default: temperateScore += coherenceBonus; break;
+            }
+
+            ForestBiomeCategory bestBiome = ForestBiomeCategory.Temperate;
+            float bestScore = temperateScore;
+            if (rainforestScore > bestScore)
+            {
+                bestScore = rainforestScore;
+                bestBiome = ForestBiomeCategory.Rainforest;
+            }
+            if (coldScore > bestScore)
+            {
+                bestScore = coldScore;
+                bestBiome = ForestBiomeCategory.Cold;
+            }
+            if (dryScore > bestScore)
+            {
+                bestBiome = ForestBiomeCategory.Dry;
+            }
+
+            return bestBiome;
+        }
+
+        private void SmoothTileBiomesForCoherence(
+            bool[,] isForestTile,
+            ForestBiomeCategory[,] tileBiomes,
+            ForestVegetationSettings cfg)
+        {
+            float coherence = Mathf.Clamp01(cfg.woodlandBiomeCoherence);
+            if (coherence <= 0.05f)
+                return;
+
+            int passes = coherence >= 0.5f ? 2 : 1;
+            var nextBiomes = new ForestBiomeCategory[mapWidth, mapHeight];
+
+            for (int pass = 0; pass < passes; pass++)
+            {
+                for (int row = 0; row < mapHeight; row++)
+                {
+                    for (int col = 0; col < mapWidth; col++)
+                    {
+                        if (!isForestTile[col, row])
+                            continue;
+
+                        HexTile tile = tiles[col, row];
+                        ForestBiomeCategory current = tileBiomes[col, row];
+                        nextBiomes[col, row] = current;
+
+                        // Keep snow/tundra/desert anchored to their own biome
+                        if (tile.Terrain == ProceduralHexTerrain.Snow ||
+                            tile.Terrain == ProceduralHexTerrain.Tundra ||
+                            tile.Terrain == ProceduralHexTerrain.Desert)
+                        {
+                            continue;
+                        }
+
+                        List<Vector2Int> neighbors = GetNeighbors(col, row);
+                        int countTemp = 0, countRain = 0, countDry = 0, countCold = 0;
+                        int sameCount = 0;
+                        int totalWooded = 0;
+
+                        for (int n = 0; n < neighbors.Count; n++)
+                        {
+                            Vector2Int nb = neighbors[n];
+                            if (!isForestTile[nb.x, nb.y])
+                                continue;
+
+                            totalWooded++;
+                            ForestBiomeCategory nbBiome = tileBiomes[nb.x, nb.y];
+                            if (nbBiome == current)
+                                sameCount++;
+                            switch (nbBiome)
+                            {
+                                case ForestBiomeCategory.Rainforest: countRain++; break;
+                                case ForestBiomeCategory.Dry: countDry++; break;
+                                case ForestBiomeCategory.Cold: countCold++; break;
+                                default: countTemp++; break;
+                            }
+                        }
+
+                        if (totalWooded < 2)
+                            continue;
+
+                        ForestBiomeCategory majority = ForestBiomeCategory.Temperate;
+                        int bestCount = countTemp;
+                        if (countRain > bestCount) { bestCount = countRain; majority = ForestBiomeCategory.Rainforest; }
+                        if (countDry > bestCount) { bestCount = countDry; majority = ForestBiomeCategory.Dry; }
+                        if (countCold > bestCount) { bestCount = countCold; majority = ForestBiomeCategory.Cold; }
+
+                        if (majority != current && bestCount >= sameCount + 2)
+                        {
+                            nextBiomes[col, row] = majority;
+                        }
+                    }
+                }
+
+                for (int row = 0; row < mapHeight; row++)
+                {
+                    for (int col = 0; col < mapWidth; col++)
+                    {
+                        if (isForestTile[col, row])
+                            tileBiomes[col, row] = nextBiomes[col, row];
+                    }
+                }
+            }
+        }
+
+        private void PruneStrayTrees(
+            Dictionary<Vector2Int, List<PlacedTreeInstance>> chunkTrees,
+            ref Dictionary<Vector2Int, List<SpatialTreePoint>> spatialGrid,
+            int hashGridCols,
+            float cellSize,
+            float baseMinSpacing,
+            ForestVegetationSettings cfg)
+        {
+            float checkRadius = Mathf.Max(0.15f, cfg.strayTreeCheckRadiusInTileRadii * tileRadius);
+            float checkRadiusSq = checkRadius * checkRadius;
+            int minNeighbors = Mathf.Clamp(cfg.minNeighborsToKeepTree, 1, 6);
+            int searchRange = Mathf.Max(1, Mathf.CeilToInt(checkRadius / cellSize));
+
+            // Run up to 2 passes so isolated 2-tree specks also clean up cleanly
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int removedThisPass = 0;
+                foreach (List<PlacedTreeInstance> list in chunkTrees.Values)
+                {
+                    for (int i = list.Count - 1; i >= 0; i--)
+                    {
+                        Vector3 pos = list[i].SurfacePosition;
+                        int cellX = Mathf.FloorToInt((pos.x + worldWidth * 0.5f) / cellSize) % hashGridCols;
+                        if (cellX < 0)
+                            cellX += hashGridCols;
+                        int cellZ = Mathf.FloorToInt((pos.z + mapDepth * 0.5f) / cellSize);
+
+                        int neighborCount = 0;
+                        bool enoughNeighbors = false;
+
+                        for (int dz = -searchRange; dz <= searchRange && !enoughNeighbors; dz++)
+                        {
+                            int nz = cellZ + dz;
+                            for (int dx = -searchRange; dx <= searchRange && !enoughNeighbors; dx++)
+                            {
+                                int nx = (cellX + dx) % hashGridCols;
+                                if (nx < 0)
+                                    nx += hashGridCols;
+
+                                if (!spatialGrid.TryGetValue(new Vector2Int(nx, nz), out List<SpatialTreePoint> bucket))
+                                    continue;
+
+                                for (int b = 0; b < bucket.Count; b++)
+                                {
+                                    SpatialTreePoint other = bucket[b];
+                                    float ddx = WrappedDeltaX(pos.x, other.X, worldWidth);
+                                    float ddz = pos.z - other.Z;
+                                    float dSq = ddx * ddx + ddz * ddz;
+                                    // Skip self (dSq ~ 0)
+                                    if (dSq > 0.00001f && dSq <= checkRadiusSq)
+                                    {
+                                        neighborCount++;
+                                        if (neighborCount >= minNeighbors)
+                                        {
+                                            enoughNeighbors = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!enoughNeighbors)
+                        {
+                            list.RemoveAt(i);
+                            removedThisPass++;
+                            totalForestTreeCount = Mathf.Max(0, totalForestTreeCount - 1);
+                        }
+                    }
+                }
+
+                if (removedThisPass == 0)
+                    break;
+
+                // Rebuild spatial grid from surviving trees so subsequent passes, NavMesh, and Canopy AO stay exact
+                var rebuiltGrid = new Dictionary<Vector2Int, List<SpatialTreePoint>>(spatialGrid.Count);
+                foreach (List<PlacedTreeInstance> list in chunkTrees.Values)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        PlacedTreeInstance inst = list[i];
+                        InsertSpatialTreePoint(
+                            rebuiltGrid,
+                            hashGridCols,
+                            cellSize,
+                            inst.SurfacePosition.x,
+                            inst.SurfacePosition.z,
+                            baseMinSpacing,
+                            inst.EstimatedRadius);
+                    }
+                }
+                spatialGrid = rebuiltGrid;
+            }
+        }
+
+        private void ApplyForestCanopyAOToTerrainMesh(Mesh terrainMesh)
+        {
+            ForestVegetationSettings cfg = GetForestSettings();
+            if (terrainMesh == null ||
+                !cfg.enableForestFloorAO ||
+                !hasActiveForestVegetation ||
+                forestNavSpatialGrid == null ||
+                forestNavSpatialGrid.Count == 0 ||
+                forestNavGridCols <= 0 ||
+                forestNavCellSize <= 0.0001f)
+            {
+                return;
+            }
+
+            Vector3[] vertices = terrainMesh.vertices;
+            var surfaceData = new List<Vector4>(vertices.Length);
+            terrainMesh.GetUVs(3, surfaceData);
+            if (surfaceData.Count != vertices.Length)
+                return;
+
+            float baseAoRadius = Mathf.Max(0.12f, cfg.forestFloorAORadiusInTileRadii * tileRadius);
+            float maxQueryRadius = baseAoRadius * 1.45f;
+            float maxQueryRadiusSq = maxQueryRadius * maxQueryRadius;
+            float densityScale = Mathf.Max(0.05f, cfg.forestFloorAODensityScale);
+            float refCanopyRadius = Mathf.Max(0.05f, 0.35f * tileRadius);
+            int searchRange = Mathf.Max(1, Mathf.CeilToInt(maxQueryRadius / forestNavCellSize));
+
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                Vector3 v = vertices[i];
+                if (v.y <= 0.005f)
+                    continue;
+
+                float wrappedX = WrapCanonicalX(v.x);
+                int cellX = Mathf.FloorToInt((wrappedX + worldWidth * 0.5f) / forestNavCellSize) % forestNavGridCols;
+                if (cellX < 0)
+                    cellX += forestNavGridCols;
+                int cellZ = Mathf.FloorToInt((v.z + mapDepth * 0.5f) / forestNavCellSize);
+
+                float aoAccum = 0f;
+                for (int dz = -searchRange; dz <= searchRange; dz++)
+                {
+                    int nz = cellZ + dz;
+                    for (int dx = -searchRange; dx <= searchRange; dx++)
+                    {
+                        int nx = (cellX + dx) % forestNavGridCols;
+                        if (nx < 0)
+                            nx += forestNavGridCols;
+
+                        if (!forestNavSpatialGrid.TryGetValue(new Vector2Int(nx, nz), out List<SpatialTreePoint> bucket))
+                            continue;
+
+                        for (int b = 0; b < bucket.Count; b++)
+                        {
+                            SpatialTreePoint pt = bucket[b];
+                            float ddx = WrappedDeltaX(wrappedX, pt.X, worldWidth);
+                            float ddz = v.z - pt.Z;
+                            float dSq = ddx * ddx + ddz * ddz;
+                            if (dSq >= maxQueryRadiusSq)
+                                continue;
+
+                            float sizeRatio = Mathf.Clamp(pt.CanopyRadius / refCanopyRadius, 0.65f, 1.45f);
+                            float effRadius = baseAoRadius * sizeRatio;
+                            if (dSq >= effRadius * effRadius)
+                                continue;
+
+                            float dist = Mathf.Sqrt(dSq);
+                            float t = 1f - Mathf.Clamp01(dist / effRadius);
+                            aoAccum += t * t * (3f - 2f * t);
+                        }
+                    }
+                }
+
+                if (aoAccum > 0.0001f)
+                {
+                    float ao = Mathf.Clamp01(1f - Mathf.Exp(-aoAccum * densityScale));
+                    Vector4 s = surfaceData[i];
+                    s.z = ao;
+                    surfaceData[i] = s;
+                }
+            }
+
+            terrainMesh.SetUVs(3, surfaceData);
         }
 
         private int GetOrCreateSnowVariantPrefabIndex(int basePrefabIndex, Material instancedSnowMaterial)
@@ -1637,14 +2036,18 @@ namespace TerraIncognita.World
         private void RegisterBiomePrefabs(
             ForestBiomeCategory biome,
             GameObject[] prefabs,
-            Dictionary<GameObject, int> prefabToIndex,
-            Dictionary<Material, Material> instancedMaterialCache)
+            ForestVegetationSettings cfg,
+            Dictionary<(GameObject, ForestBiomeCategory), int> prefabToIndex,
+            Dictionary<(Material, ForestBiomeCategory), Material> instancedMaterialCache)
         {
             if (prefabs == null || prefabs.Length == 0)
             {
                 biomePrefabIndices[biome] = Array.Empty<int>();
                 return;
             }
+
+            Color biomeTint = GetBiomeColorTint(biome, cfg);
+            bool applyTint = cfg.enableBiomeColorHarmonization;
 
             var indices = new List<int>(prefabs.Length);
             for (int i = 0; i < prefabs.Length; i++)
@@ -1653,15 +2056,21 @@ namespace TerraIncognita.World
                 if (prefab == null)
                     continue;
 
-                if (!prefabToIndex.TryGetValue(prefab, out int compiledIndex))
+                var key = (prefab, biome);
+                if (!prefabToIndex.TryGetValue(key, out int compiledIndex))
                 {
-                    TreePrefabRenderData data = ExtractTreePrefabRenderData(prefab, instancedMaterialCache);
+                    TreePrefabRenderData data = ExtractTreePrefabRenderData(
+                        prefab,
+                        biome,
+                        biomeTint,
+                        applyTint,
+                        instancedMaterialCache);
                     if (data == null)
                         continue;
 
                     compiledIndex = compiledTreePrefabs.Count;
                     compiledTreePrefabs.Add(data);
-                    prefabToIndex.Add(prefab, compiledIndex);
+                    prefabToIndex.Add(key, compiledIndex);
                 }
 
                 indices.Add(compiledIndex);
@@ -1672,7 +2081,10 @@ namespace TerraIncognita.World
 
         private TreePrefabRenderData ExtractTreePrefabRenderData(
             GameObject prefab,
-            Dictionary<Material, Material> instancedMaterialCache)
+            ForestBiomeCategory biome,
+            Color biomeTint,
+            bool applyTint,
+            Dictionary<(Material, ForestBiomeCategory), Material> instancedMaterialCache)
         {
             var lodLevels = new List<TreeLodLevel>();
             Matrix4x4 rootWorldToLocal = prefab.transform.worldToLocalMatrix;
@@ -1686,6 +2098,9 @@ namespace TerraIncognita.World
                     List<TreeSubMeshPart> parts = ExtractPartsFromRenderers(
                         lods[l].renderers,
                         rootWorldToLocal,
+                        biome,
+                        biomeTint,
+                        applyTint,
                         instancedMaterialCache);
                     if (parts.Count > 0)
                         lodLevels.Add(new TreeLodLevel(parts.ToArray()));
@@ -1698,6 +2113,9 @@ namespace TerraIncognita.World
                 List<TreeSubMeshPart> parts = ExtractPartsFromRenderers(
                     allRenderers,
                     rootWorldToLocal,
+                    biome,
+                    biomeTint,
+                    applyTint,
                     instancedMaterialCache);
                 if (parts.Count > 0)
                     lodLevels.Add(new TreeLodLevel(parts.ToArray()));
@@ -1742,7 +2160,10 @@ namespace TerraIncognita.World
         private List<TreeSubMeshPart> ExtractPartsFromRenderers(
             Renderer[] renderers,
             Matrix4x4 rootWorldToLocal,
-            Dictionary<Material, Material> instancedMaterialCache)
+            ForestBiomeCategory biome,
+            Color biomeTint,
+            bool applyTint,
+            Dictionary<(Material, ForestBiomeCategory), Material> instancedMaterialCache)
         {
             var parts = new List<TreeSubMeshPart>();
             if (renderers == null)
@@ -1772,7 +2193,12 @@ namespace TerraIncognita.World
                     if (sourceMat == null)
                         continue;
 
-                    Material instancedMat = GetOrCreateInstancedMaterial(sourceMat, instancedMaterialCache);
+                    Material instancedMat = GetOrCreateInstancedMaterial(
+                        sourceMat,
+                        biome,
+                        biomeTint,
+                        applyTint,
+                        instancedMaterialCache);
                     parts.Add(new TreeSubMeshPart(mesh, s, instancedMat, localToRoot));
                 }
             }
@@ -1782,19 +2208,28 @@ namespace TerraIncognita.World
 
         private Material GetOrCreateInstancedMaterial(
             Material sourceMaterial,
-            Dictionary<Material, Material> cache)
+            ForestBiomeCategory biome,
+            Color biomeTint,
+            bool applyTint,
+            Dictionary<(Material, ForestBiomeCategory), Material> cache)
         {
-            if (cache.TryGetValue(sourceMaterial, out Material cached))
+            var cacheKey = (sourceMaterial, biome);
+            if (cache.TryGetValue(cacheKey, out Material cached))
                 return cached;
+
+            bool needsTint = applyTint &&
+                             (Mathf.Abs(biomeTint.r - 1f) > 0.005f ||
+                              Mathf.Abs(biomeTint.g - 1f) > 0.005f ||
+                              Mathf.Abs(biomeTint.b - 1f) > 0.005f);
 
             bool needsUrpUpgrade = sourceMaterial.shader != null &&
                                    (sourceMaterial.shader.name == "Standard" ||
                                     sourceMaterial.shader.name == "Legacy Shaders/Diffuse") &&
                                    GraphicsSettings.currentRenderPipeline != null;
 
-            if (!needsUrpUpgrade && sourceMaterial.enableInstancing)
+            if (!needsUrpUpgrade && !needsTint && sourceMaterial.enableInstancing)
             {
-                cache.Add(sourceMaterial, sourceMaterial);
+                cache.Add(cacheKey, sourceMaterial);
                 return sourceMaterial;
             }
 
@@ -1806,7 +2241,7 @@ namespace TerraIncognita.World
                 {
                     clone = new Material(urpLit)
                     {
-                        name = $"{sourceMaterial.name} (URP Instanced)",
+                        name = $"{sourceMaterial.name} ({biome} URP Instanced)",
                         hideFlags = HideFlags.DontSave,
                         enableInstancing = true
                     };
@@ -1826,7 +2261,7 @@ namespace TerraIncognita.World
                 {
                     clone = new Material(sourceMaterial)
                     {
-                        name = $"{sourceMaterial.name} (Instanced)",
+                        name = $"{sourceMaterial.name} ({biome} Instanced)",
                         hideFlags = HideFlags.DontSave,
                         enableInstancing = true
                     };
@@ -1836,15 +2271,48 @@ namespace TerraIncognita.World
             {
                 clone = new Material(sourceMaterial)
                 {
-                    name = $"{sourceMaterial.name} (Instanced)",
+                    name = $"{sourceMaterial.name} ({biome} Instanced)",
                     hideFlags = HideFlags.DontSave,
                     enableInstancing = true
                 };
             }
 
+            if (needsTint)
+            {
+                if (clone.HasProperty("_BaseColor"))
+                {
+                    Color baseCol = clone.GetColor("_BaseColor");
+                    clone.SetColor("_BaseColor", new Color(
+                        baseCol.r * biomeTint.r,
+                        baseCol.g * biomeTint.g,
+                        baseCol.b * biomeTint.b,
+                        baseCol.a));
+                }
+                if (clone.HasProperty("_Color"))
+                {
+                    Color col = clone.GetColor("_Color");
+                    clone.SetColor("_Color", new Color(
+                        col.r * biomeTint.r,
+                        col.g * biomeTint.g,
+                        col.b * biomeTint.b,
+                        col.a));
+                }
+            }
+
             generatedMaterials.Add(clone);
-            cache.Add(sourceMaterial, clone);
+            cache.Add(cacheKey, clone);
             return clone;
+        }
+
+        private static Color GetBiomeColorTint(ForestBiomeCategory biome, ForestVegetationSettings cfg)
+        {
+            switch (biome)
+            {
+                case ForestBiomeCategory.Rainforest: return cfg.rainforestTreeTint;
+                case ForestBiomeCategory.Dry: return cfg.dryBiomeTreeTint;
+                case ForestBiomeCategory.Cold: return cfg.coldBiomeTreeTint;
+                default: return cfg.temperateTreeTint;
+            }
         }
 
         private ForestBiomeCategory ClassifyForestBiome(HexTile tile, ForestVegetationSettings cfg)
@@ -1877,19 +2345,40 @@ namespace TerraIncognita.World
             return ForestBiomeCategory.Temperate;
         }
 
-        private int PickTreePrefabIndex(ForestBiomeCategory biome, System.Random rng)
+        private int PickTreePrefabIndex(
+            ForestBiomeCategory biome,
+            float worldX,
+            float worldZ,
+            ForestVegetationSettings cfg,
+            System.Random rng)
         {
-            if (biomePrefabIndices.TryGetValue(biome, out int[] pool) && pool.Length > 0)
-                return pool[rng.Next(pool.Length)];
-
-            if (biome != ForestBiomeCategory.Temperate &&
-                biomePrefabIndices.TryGetValue(ForestBiomeCategory.Temperate, out int[] temperatePool) &&
-                temperatePool.Length > 0)
+            int[] pool = null;
+            if (!biomePrefabIndices.TryGetValue(biome, out pool) || pool.Length == 0)
             {
-                return temperatePool[rng.Next(temperatePool.Length)];
+                if (biome != ForestBiomeCategory.Temperate &&
+                    biomePrefabIndices.TryGetValue(ForestBiomeCategory.Temperate, out int[] temperatePool) &&
+                    temperatePool.Length > 0)
+                {
+                    pool = temperatePool;
+                }
+                else
+                {
+                    return compiledTreePrefabs.Count > 0 ? rng.Next(compiledTreePrefabs.Count) : -1;
+                }
             }
 
-            return compiledTreePrefabs.Count > 0 ? rng.Next(compiledTreePrefabs.Count) : -1;
+            if (pool.Length == 1)
+                return pool[0];
+
+            float coherence = Mathf.Clamp01(cfg.speciesGroveCoherence);
+            if (coherence <= 0.01f)
+                return pool[rng.Next(pool.Length)];
+
+            float groveFreq = Mathf.Max(0.05f, cfg.biomePatchNoiseFrequency * 1.35f);
+            float groveNoise = EvaluatePeriodicForestNoise(worldX + 73.1f, worldZ - 51.7f, groveFreq);
+            float blended = Mathf.Lerp((float)rng.NextDouble(), groveNoise, coherence);
+            int index = Mathf.Clamp(Mathf.FloorToInt(blended * pool.Length), 0, pool.Length - 1);
+            return pool[index];
         }
 
         private static float GetBiomeDensityMultiplier(ForestBiomeCategory biome, ForestVegetationSettings cfg)
@@ -2112,7 +2601,8 @@ namespace TerraIncognita.World
             float cellSize,
             float worldX,
             float worldZ,
-            float spacing)
+            float spacing,
+            float canopyRadius)
         {
             int cellX = Mathf.FloorToInt((worldX + worldWidth * 0.5f) / cellSize) % hashGridCols;
             if (cellX < 0)
@@ -2125,7 +2615,7 @@ namespace TerraIncognita.World
                 bucket = new List<SpatialTreePoint>(4);
                 spatialGrid.Add(key, bucket);
             }
-            bucket.Add(new SpatialTreePoint(worldX, worldZ, spacing));
+            bucket.Add(new SpatialTreePoint(worldX, worldZ, spacing, canopyRadius));
         }
 
         private float EvaluatePeriodicForestNoise(float worldX, float worldZ, float frequency)
@@ -2249,10 +2739,9 @@ namespace TerraIncognita.World
 #if UNITY_EDITOR
         private void OnEditorSceneViewForestRender(SceneView sceneView)
         {
-            if (this == null || !isActiveAndEnabled)
-                return;
-
-            if (Application.isPlaying && !GetForestSettings().renderInSceneViewDuringPlayMode)
+            // During Play Mode, LateUpdate submits with camera = null so Scene View receives
+            // full shadow + color passes automatically without missing the shadowmap pass.
+            if (this == null || !isActiveAndEnabled || Application.isPlaying)
                 return;
 
             if (sceneView != null && sceneView.camera != null && hasActiveForestVegetation)

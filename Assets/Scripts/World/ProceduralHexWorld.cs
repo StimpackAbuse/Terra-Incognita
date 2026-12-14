@@ -95,6 +95,9 @@ namespace TerraIncognita.World
         private static readonly int CoastalCliffSlopeEndProperty = Shader.PropertyToID("_CoastalCliffSlopeEnd");
         private static readonly int CoastalCliffStrataScaleProperty = Shader.PropertyToID("_CoastalCliffStrataScale");
         private static readonly int CoastalCliffWetHeightProperty = Shader.PropertyToID("_CoastalCliffWetHeight");
+        private static readonly int ForestFloorAODarkeningProperty = Shader.PropertyToID("_ForestFloorAODarkening");
+        private static readonly int ForestFloorAOStrengthProperty = Shader.PropertyToID("_ForestFloorAOStrength");
+        private static readonly int ForestFloorTintProperty = Shader.PropertyToID("_ForestFloorTint");
         private static readonly int OverlayOpacityProperty = Shader.PropertyToID("_Opacity");
         private static readonly int OverlayFadeStartProperty = Shader.PropertyToID("_DistanceFadeStart");
         private static readonly int OverlayFadeEndProperty = Shader.PropertyToID("_DistanceFadeEnd");
@@ -2342,22 +2345,30 @@ namespace TerraIncognita.World
                 float straitTarget = threshold - Mathf.Lerp(0.035f, 0.095f, forcedOceanBlend) + organicShoreMod * (1f - forcedOceanBlend * 0.45f);
                 score = Mathf.Lerp(score, Mathf.Min(score, straitTarget), forcedOceanBlend);
             }
-            float landBlend = Mathf.SmoothStep(
+            float nonCliffLandBlend = Mathf.SmoothStep(
                 0f,
                 1f,
                 Mathf.InverseLerp(threshold - 0.12f, threshold + 0.12f, score));
+            float landBlend = nonCliffLandBlend;
             TerrainFeatureWeights features = SampleTerrainFeatureWeights(worldX, worldZ);
 
-            // Coastal cliffs form a genuine steep elevation drop/step directly in the terrain mesh.
-            // Normalize score distance by local |grad(score)| so cliff faces have a consistent,
-            // crisp world-space slope regardless of map size, map type, or shallow noise gradients.
+            // Coastal cliffs form a genuine steep elevation drop/step directly in the terrain mesh:
+            // smooth brow at the top, straight steep cliff face plunging directly through sea level (y = 0)
+            // without any narrow flat land bench at its foot, continuing underwater down to the flat seabed.
             CoastalGenerationSettings coastalCfg = GetCoastalSettings();
             float cliffBlend = 0f;
-            float steepLandBlend = landBlend;
-            if (coastalCfg.enableCoastalCliffs && features.CoastalCliff > 0.001f)
+            float cliffPlungeBlend = 0f;
+            float inlandShelfBlend = 0f;
+            float steepLandBlend = nonCliffLandBlend;
+            float signedScoreDelta = score - threshold;
+            float signedShoreDist = signedScoreDelta >= 0f ? 10f * tileRadius : -10f * tileRadius;
+
+            bool hasCliffInfluence = coastalCfg.enableCoastalCliffs &&
+                                     (features.CoastalCliff > 0.001f ||
+                                      features.CoastalCliffOffshore > 0.001f ||
+                                      features.CoastalHighland > 0.001f);
+            if (hasCliffInfluence)
             {
-                cliffBlend = Mathf.SmoothStep(0.05f, 0.65f, features.CoastalCliff);
-                float signedScoreDelta = score - threshold;
                 float minGridRun = (Mathf.Sqrt(3f) * tileRadius / Mathf.Max(2, renderSubdivisions)) *
                                    Mathf.Max(0.8f, coastalCfg.cliffMinRunWidthInGridSteps);
                 float cliffRunWidth = Mathf.Clamp(
@@ -2365,24 +2376,49 @@ namespace TerraIncognita.World
                     0.22f,
                     1.6f);
 
-                if (Mathf.Abs(signedScoreDelta) < 0.16f)
+                if (Mathf.Abs(signedScoreDelta) < 0.20f)
                 {
                     float gradEps = Mathf.Max(0.08f, tileRadius * 0.18f);
                     float dSx = (EvaluateRawLandScore(worldX + gradEps, worldZ, threshold) - score) / gradEps;
                     float dSz = (EvaluateRawLandScore(worldX, worldZ + gradEps, threshold) - score) / gradEps;
                     float gradMag = Mathf.Max(0.006f, Mathf.Sqrt(dSx * dSx + dSz * dSz));
-                    float signedShoreDist = signedScoreDelta / gradMag;
-                    steepLandBlend = Mathf.SmoothStep(
-                        0f,
-                        1f,
-                        Mathf.InverseLerp(-cliffRunWidth * 0.45f, cliffRunWidth * 0.55f, signedShoreDist));
+                    signedShoreDist = signedScoreDelta / gradMag;
+
+                    float u = Mathf.Clamp01(
+                        Mathf.InverseLerp(-cliffRunWidth * 0.35f, cliffRunWidth * 0.52f, signedShoreDist));
+                    float quadPlunge = u * (2f - u);
+                    float underwaterFillet = Mathf.Lerp(0.72f, 1f, SmoothStep01(0f, 0.08f, u));
+                    steepLandBlend = quadPlunge * underwaterFillet;
                 }
                 else
                 {
                     steepLandBlend = signedScoreDelta > 0f ? 1f : 0f;
                 }
 
-                landBlend = Mathf.Lerp(landBlend, steepLandBlend, cliffBlend);
+                // IMPORTANT: Use SmoothStep01 (normalized 0..1 output), NOT Mathf.SmoothStep(from, to, t)
+                // which previously capped cliffBlend at 0.65 and leaked a 35% flat land bench in front of cliffs.
+                if (features.CoastalCliff > 0.001f)
+                {
+                    cliffBlend = SmoothStep01(0.05f, 0.48f, features.CoastalCliff);
+                }
+
+                float plungeMask = Mathf.Max(features.CoastalCliff, features.CoastalCliffOffshore);
+                if (plungeMask > 0.001f)
+                {
+                    cliffPlungeBlend = SmoothStep01(0.04f, 0.32f, plungeMask);
+                }
+
+                if (features.CoastalHighland > 0.001f)
+                {
+                    float inlandGate = SmoothStep01(-0.05f * tileRadius, 0.35f * tileRadius, signedShoreDist);
+                    if (cliffBlend > 0.001f && steepLandBlend < 0.999f)
+                        inlandGate *= steepLandBlend;
+                    inlandShelfBlend = SmoothStep01(0.02f, 0.88f, features.CoastalHighland) * inlandGate;
+                }
+
+                landBlend = steepLandBlend < nonCliffLandBlend
+                    ? Mathf.Lerp(nonCliffLandBlend, steepLandBlend, Mathf.Max(cliffBlend, cliffPlungeBlend))
+                    : Mathf.Lerp(nonCliffLandBlend, steepLandBlend, Mathf.Max(cliffBlend, inlandShelfBlend));
             }
 
             float inland = Mathf.Clamp01((score - threshold) / 0.42f);
@@ -2400,13 +2436,23 @@ namespace TerraIncognita.World
                 elevation = Mathf.Max(basinMinElevation, elevation - basinDepth * features.Basin);
             }
 
-            // Coastal cliff headland shelf elevation (elevates the headland rim before dropping to water)
-            if (cliffBlend > 0.001f)
+            // Coastal cliff headland highland shelf elevation:
+            // Uses the broader inland CoastalHighland mask so cliff headlands extend naturally
+            // inland as elevated tablelands/bluffs rather than narrow coastal ridges.
+            float highlandBlend = Mathf.Max(cliffBlend, inlandShelfBlend);
+
+            if (highlandBlend > 0.001f)
             {
-                float cliffTopElevation = Mathf.Max(
-                    elevation + coastalCfg.cliffShelfHeight * 0.45f,
-                    coastalCfg.cliffMinRimHeight + coastalCfg.cliffShelfHeight * 0.55f);
-                elevation = Mathf.Lerp(elevation, cliffTopElevation, cliffBlend);
+                float maxCliffHeight = coastalCfg.cliffMaxHeight > 0.05f ? coastalCfg.cliffMaxHeight : 10f;
+                float targetRimHeight = Mathf.Min(
+                    coastalCfg.cliffMinRimHeight + coastalCfg.cliffShelfHeight * 0.55f,
+                    maxCliffHeight);
+                float additiveFade = 1f - Mathf.InverseLerp(targetRimHeight, targetRimHeight + 1.2f, elevation);
+                float boostedElevation = Mathf.Min(
+                    elevation + coastalCfg.cliffShelfHeight * 0.45f * additiveFade,
+                    Mathf.Max(elevation, maxCliffHeight));
+                float cliffTopElevation = Mathf.Max(boostedElevation, targetRimHeight);
+                elevation = Mathf.Lerp(elevation, cliffTopElevation, highlandBlend);
             }
 
             // Tectonic mountain ranges
@@ -2436,20 +2482,20 @@ namespace TerraIncognita.World
             float deepSeabedDepth = coastalCfg.deepOceanSeabedDepth > 0.05f
                 ? Mathf.Max(coastalCfg.deepOceanSeabedDepth, shelfDepth + 0.08f)
                 : 0.55f;
-            float offshoreSlope = Mathf.SmoothStep(
-                0f,
-                1f,
-                Mathf.InverseLerp(0.02f, 0.34f, threshold - score));
+            // Nearshore ("근해") -> Deep Ocean ("심해") seabed profile:
+            // Right below a coastal cliff, the cliff plunges straight through y = 0 onto a flat shallow
+            // nearshore coastal shelf (-shelfDepth), which extends across the nearshore zone before
+            // sloping smoothly down into the deep ocean (-deepSeabedDepth) further offshore.
+            float cliffBaseBlend = Mathf.Max(cliffBlend, cliffPlungeBlend);
+            float nearshoreShelfSpan = Mathf.Lerp(0.02f, 0.085f, cliffBaseBlend);
+            float offshoreSlope = SmoothStep01(nearshoreShelfSpan, 0.36f, threshold - score);
             // Keep narrow carved straits naturally shallower (coastal shelf) instead of plunging straight into abyssal ocean
             if (forcedOceanBlend > 0.001f)
             {
                 float straitMaxSlope = Mathf.Lerp(1f, 0.28f, forcedOceanBlend);
                 offshoreSlope = Mathf.Min(offshoreSlope, straitMaxSlope);
             }
-            float openSeabedHeight = -Mathf.Lerp(shelfDepth, deepSeabedDepth, offshoreSlope);
-            float baseWaterHeight = cliffBlend > 0.001f
-                ? Mathf.Lerp(openSeabedHeight, Mathf.Min(openSeabedHeight, -coastalCfg.cliffBaseWaterDepth), cliffBlend)
-                : openSeabedHeight;
+            float baseWaterHeight = -Mathf.Lerp(shelfDepth, deepSeabedDepth, offshoreSlope);
             float cliffFaceRelief = 0f;
             if (cliffBlend > 0.001f && coastalCfg.cliffFaceReliefStrength > 0.0001f)
             {
@@ -2674,6 +2720,11 @@ namespace TerraIncognita.World
             float forestChance = Mathf.Clamp01(forestCfg.forestGenerationChance);
             bool allowSnowForest = forestCfg.allowForestOnSnowBiome;
             float snowForestChance = Mathf.Clamp01(forestCfg.snowForestGenerationChance);
+            float clusterFreq = Mathf.Max(0.03f, forestCfg.woodlandClusterNoiseFrequency);
+            float clusterStrength = Mathf.Clamp01(forestCfg.woodlandClusterNoiseStrength);
+
+            var eligibleForForest = new bool[mapWidth, mapHeight];
+            var isWooded = new bool[mapWidth, mapHeight];
 
             for (int row = 0; row < mapHeight; row++)
             {
@@ -2690,22 +2741,152 @@ namespace TerraIncognita.World
                         continue;
                     }
 
-                    double roll = random.NextDouble();
+                    Vector3 tileCenter = GetTileCenter(column, row, 0f);
+                    float clusterNoise = EvaluatePeriodicForestNoise(
+                        tileCenter.x + seed * 0.13f,
+                        tileCenter.z - seed * 0.09f,
+                        clusterFreq);
+                    // Blend macro woodland noise with per-tile jitter so forests form natural organic groves
+                    float stochasticRoll = (float)random.NextDouble();
+                    float score = Mathf.Lerp(1f - stochasticRoll, clusterNoise, clusterStrength);
+
                     if (tile.Terrain == ProceduralHexTerrain.Snow)
                     {
-                        if (allowSnowForest && tile.Humidity >= forestMinHum * 0.85f && roll < snowForestChance)
-                            tile.Feature = ProceduralHexFeature.Forest;
+                        if (allowSnowForest && tile.Humidity >= forestMinHum * 0.85f)
+                        {
+                            eligibleForForest[column, row] = true;
+                            if (score >= 1f - snowForestChance)
+                            {
+                                tile.Feature = ProceduralHexFeature.Forest;
+                                isWooded[column, row] = true;
+                            }
+                        }
                         continue;
                     }
 
-                    if (tile.Temperature >= jungleMinTemp && tile.Humidity >= jungleMinHum && roll < jungleChance)
+                    bool canJungle = tile.Temperature >= jungleMinTemp && tile.Humidity >= jungleMinHum;
+                    bool canForest = tile.Humidity >= forestMinHum;
+                    if (canJungle || canForest)
+                    {
+                        eligibleForForest[column, row] = true;
+                    }
+
+                    if (canJungle && score >= 1f - jungleChance)
+                    {
                         tile.Feature = ProceduralHexFeature.Jungle;
-                    else if (tile.Humidity >= forestMinHum && roll < forestChance)
+                        isWooded[column, row] = true;
+                    }
+                    else if (canForest && score >= 1f - forestChance)
+                    {
                         tile.Feature = ProceduralHexFeature.Forest;
-                    else if (tile.Humidity > 0.64f && roll < 0.35)
+                        isWooded[column, row] = true;
+                    }
+                    else if (tile.Humidity > 0.64f && stochasticRoll < 0.35f)
+                    {
                         tile.Feature = ProceduralHexFeature.Marsh;
-                    else if (tile.Terrain == ProceduralHexTerrain.Desert && tile.Humidity < 0.22f && roll < 0.05)
+                    }
+                    else if (tile.Terrain == ProceduralHexTerrain.Desert && tile.Humidity < 0.22f && stochasticRoll < 0.05f)
+                    {
                         tile.Feature = ProceduralHexFeature.Oasis;
+                    }
+                }
+            }
+
+            // Cellular automata smoothing passes: fill small 1-tile holes and round out choppy strips
+            int smoothPasses = Mathf.Clamp(forestCfg.forestClusterSmoothingPasses, 0, 3);
+            if (smoothPasses > 0)
+            {
+                var nextWooded = new bool[mapWidth, mapHeight];
+                for (int pass = 0; pass < smoothPasses; pass++)
+                {
+                    for (int row = 0; row < mapHeight; row++)
+                    {
+                        for (int column = 0; column < mapWidth; column++)
+                        {
+                            bool currentlyWooded = isWooded[column, row];
+                            if (!currentlyWooded && !eligibleForForest[column, row])
+                            {
+                                nextWooded[column, row] = false;
+                                continue;
+                            }
+
+                            List<Vector2Int> neighbors = GetNeighbors(column, row);
+                            int woodedNeighbors = 0;
+                            for (int n = 0; n < neighbors.Count; n++)
+                            {
+                                Vector2Int nb = neighbors[n];
+                                if (isWooded[nb.x, nb.y])
+                                    woodedNeighbors++;
+                            }
+
+                            if (currentlyWooded)
+                            {
+                                // Keep forest tiles with at least 1 wooded neighbor (or 2 on later passes)
+                                nextWooded[column, row] = woodedNeighbors >= 1;
+                            }
+                            else
+                            {
+                                // Fill interior gaps surrounded by 4+ wooded tiles
+                                HexTile tile = tiles[column, row];
+                                bool canFill = tile.Feature == ProceduralHexFeature.None && woodedNeighbors >= 4;
+                                nextWooded[column, row] = canFill;
+                            }
+                        }
+                    }
+
+                    bool[,] swap = isWooded;
+                    isWooded = nextWooded;
+                    nextWooded = swap;
+                }
+            }
+
+            // Optional isolated-tile pruning pass to remove awkward lone 1-tile forest specks
+            if (forestCfg.pruneIsolatedForestTiles)
+            {
+                int minNeighbors = Mathf.Clamp(forestCfg.minForestTileNeighborsToKeep, 1, 3);
+                var prunedWooded = new bool[mapWidth, mapHeight];
+                for (int row = 0; row < mapHeight; row++)
+                {
+                    for (int column = 0; column < mapWidth; column++)
+                    {
+                        if (!isWooded[column, row])
+                            continue;
+
+                        List<Vector2Int> neighbors = GetNeighbors(column, row);
+                        int woodedNeighbors = 0;
+                        for (int n = 0; n < neighbors.Count; n++)
+                        {
+                            Vector2Int nb = neighbors[n];
+                            if (isWooded[nb.x, nb.y])
+                                woodedNeighbors++;
+                        }
+
+                        prunedWooded[column, row] = woodedNeighbors >= minNeighbors;
+                    }
+                }
+                isWooded = prunedWooded;
+            }
+
+            // Sync smoothed woodland mask back to tiles
+            for (int row = 0; row < mapHeight; row++)
+            {
+                for (int column = 0; column < mapWidth; column++)
+                {
+                    HexTile tile = tiles[column, row];
+                    bool wasWooded = tile.Feature == ProceduralHexFeature.Forest ||
+                                     tile.Feature == ProceduralHexFeature.Jungle;
+                    bool nowWooded = isWooded[column, row];
+
+                    if (wasWooded && !nowWooded)
+                    {
+                        tile.Feature = ProceduralHexFeature.None;
+                    }
+                    else if (!wasWooded && nowWooded && tile.Feature == ProceduralHexFeature.None)
+                    {
+                        tile.Feature = (tile.Temperature >= jungleMinTemp && tile.Humidity >= jungleMinHum)
+                            ? ProceduralHexFeature.Jungle
+                            : ProceduralHexFeature.Forest;
+                    }
                 }
             }
         }
@@ -3453,6 +3634,7 @@ namespace TerraIncognita.World
             generatedMeshes.Add(terrainMesh);
             layers.Add(new MeshLayer("Smooth Terrain", terrainMesh, terrainMaterial, true, false));
             BuildForestVegetation(heightGrid, curvedRiverSegments);
+            ApplyForestCanopyAOToTerrainMesh(terrainMesh);
             AddNavMeshAreaLayers(layers, terrainMesh, curvedRiverSegments);
 
             Mesh oceanMesh = BuildCoastalOceanMesh(heightGrid);
@@ -3758,6 +3940,7 @@ namespace TerraIncognita.World
                         ApplyTerrainBlendProperties(properties);
                     }
                     ApplyCoastalCliffShaderProperties(properties);
+                    ApplyForestFloorShaderProperties(properties);
                     renderer.SetPropertyBlock(properties);
                 }
             }
@@ -3919,7 +4102,7 @@ namespace TerraIncognita.World
                     surfaceData.Add(new Vector4(
                         blendedRidge,
                         Mathf.Max(blendedHumidity, neighborInfluence.ForestWeight * hexNeighborInfluence),
-                        1f - blendedHumidity,
+                        0f,
                         wetlandProbability));
                     uvs.Add(new Vector2(
                         column / (float)segmentsX,
@@ -3932,6 +4115,26 @@ namespace TerraIncognita.World
             float cliffSmoothStrength = Mathf.Clamp01(meshCoastalCfg.cliffContourSmoothingStrength);
             if (meshCoastalCfg.enableCoastalCliffs && cliffSmoothPasses > 0 && cliffSmoothStrength > 0.001f)
             {
+                // Contour-tangential smoothing: smooths sub-cell grid aliasing strictly ALONG the local
+                // elevation contour (perpendicular to the height gradient) instead of blurring across the
+                // vertical cliff drop. Preserves full cliff rim height & crispness while never pulling
+                // submerged cliff-foot vertices above sea level into a flat coastal bench.
+                float SampleHeightGridBilinear(float sampleCol, float sampleRow)
+                {
+                    float wrappedCol = Mathf.Repeat(sampleCol, segmentsX);
+                    float clampedRow = Mathf.Clamp(sampleRow, 0f, segmentsZ - 0.0001f);
+                    int c0 = Mathf.FloorToInt(wrappedCol) % segmentsX;
+                    int c1 = (c0 + 1) % segmentsX;
+                    int r0 = Mathf.Clamp(Mathf.FloorToInt(clampedRow), 0, segmentsZ - 1);
+                    int r1 = r0 + 1;
+                    float uc = wrappedCol - Mathf.Floor(wrappedCol);
+                    float ur = clampedRow - r0;
+                    float h0 = Mathf.Lerp(heights[r0 * columns + c0], heights[r0 * columns + c1], uc);
+                    float h1 = Mathf.Lerp(heights[r1 * columns + c0], heights[r1 * columns + c1], uc);
+                    return Mathf.Lerp(h0, h1, ur);
+                }
+
+                float tangentStepWorld = 0.85f * Mathf.Min(stepX, stepZ);
                 var smoothedHeights = new float[vertexCount];
                 for (int pass = 0; pass < cliffSmoothPasses; pass++)
                 {
@@ -3951,15 +4154,29 @@ namespace TerraIncognita.World
                             int leftCol = column == 0 ? segmentsX - 1 : column - 1;
                             int rightCol = column + 1 == segmentsX ? 0 : column + 1;
 
-                            float avg = (
-                                heights[idx] * 4f +
-                                (heights[rowOffset + leftCol] + heights[rowOffset + rightCol] +
-                                 heights[prevRow + column] + heights[nextRow + column]) * 2f +
-                                heights[prevRow + leftCol] + heights[prevRow + rightCol] +
-                                heights[nextRow + leftCol] + heights[nextRow + rightCol]) * (1f / 16f);
+                            float gx = (heights[rowOffset + rightCol] - heights[rowOffset + leftCol]) / (stepX * 2f);
+                            float gz = (heights[nextRow + column] - heights[prevRow + column]) / (stepZ * 2f);
+                            float gradSq = gx * gx + gz * gz;
+                            if (gradSq <= 0.0004f)
+                                continue;
+
+                            float invGrad = 1f / Mathf.Sqrt(gradSq);
+                            float tx = -gz * invGrad;
+                            float tz = gx * invGrad;
+                            float dc = (tx * tangentStepWorld) / stepX;
+                            float dr = (tz * tangentStepWorld) / stepZ;
+
+                            float hMinus = SampleHeightGridBilinear(column - dc, row - dr);
+                            float hPlus = SampleHeightGridBilinear(column + dc, row + dr);
+                            float contourAvg = 0.25f * hMinus + 0.5f * heights[idx] + 0.25f * hPlus;
 
                             float blend = cliffSmoothStrength * SmoothStep01(0.05f, 0.45f, cliffMask);
-                            smoothedHeights[idx] = Mathf.Lerp(heights[idx], avg, blend);
+                            float nextHeight = Mathf.Lerp(heights[idx], contourAvg, blend);
+                            if (heights[idx] <= 0f)
+                            {
+                                nextHeight = Mathf.Min(nextHeight, 0f);
+                            }
+                            smoothedHeights[idx] = nextHeight;
                         }
                         smoothedHeights[rowOffset + segmentsX] = smoothedHeights[rowOffset];
                     }
@@ -3982,16 +4199,52 @@ namespace TerraIncognita.World
                 int upperRow = Mathf.Min(segmentsZ, row + 1);
                 for (int column = 0; column < columns; column++)
                 {
+                    int idx = rowOffset + column;
+                    if (column == segmentsX)
+                    {
+                        normals[idx] = normals[rowOffset];
+                        continue;
+                    }
+
                     int leftColumn = column == 0 ? segmentsX - 1 : column - 1;
-                    int rightColumn = column == segmentsX ? 1 : column + 1;
+                    int rightColumn = column + 1 == segmentsX ? 0 : column + 1;
+                    float centerHeight = heights[idx];
                     float leftHeight = heights[rowOffset + leftColumn];
                     float rightHeight = heights[rowOffset + rightColumn];
                     float lowerHeight = heights[lowerRow * columns + column];
                     float upperHeight = heights[upperRow * columns + column];
-                    normals[rowOffset + column] = new Vector3(
-                        (leftHeight - rightHeight) / (stepX * 2f),
-                        1f,
-                        (lowerHeight - upperHeight) / (stepZ * 2f)).normalized;
+                    float slopeX = (leftHeight - rightHeight) / (stepX * 2f);
+                    float slopeZ = (lowerHeight - upperHeight) / (stepZ * 2f);
+
+                    // At the submerged cliff-foot crease where the steep cliff wall meets the flat seabed,
+                    // bias toward the cliff-side upwind slope so central-difference averaging with the flat
+                    // seabed never creates a flat-lit lip right above the waterline.
+                    if (colors[idx].a > 0.18f && centerHeight <= 0.04f)
+                    {
+                        bool hasCliffNeighbor =
+                            leftHeight > 0.06f || rightHeight > 0.06f ||
+                            lowerHeight > 0.06f || upperHeight > 0.06f ||
+                            heights[lowerRow * columns + leftColumn] > 0.08f ||
+                            heights[lowerRow * columns + rightColumn] > 0.08f ||
+                            heights[upperRow * columns + leftColumn] > 0.08f ||
+                            heights[upperRow * columns + rightColumn] > 0.08f;
+
+                        if (hasCliffNeighbor)
+                        {
+                            float dLeft = leftHeight - centerHeight;
+                            float dRight = centerHeight - rightHeight;
+                            float upwindX = (Mathf.Abs(dLeft) >= Mathf.Abs(dRight) ? dLeft : dRight) / stepX;
+
+                            float dLower = lowerHeight - centerHeight;
+                            float dUpper = centerHeight - upperHeight;
+                            float upwindZ = (Mathf.Abs(dLower) >= Mathf.Abs(dUpper) ? dLower : dUpper) / stepZ;
+
+                            slopeX = Mathf.Lerp(slopeX, upwindX, 0.72f);
+                            slopeZ = Mathf.Lerp(slopeZ, upwindZ, 0.72f);
+                        }
+                    }
+
+                    normals[idx] = new Vector3(slopeX, 1f, slopeZ).normalized;
                 }
             }
 
@@ -5818,6 +6071,22 @@ namespace TerraIncognita.World
             properties.SetFloat(CoastalCliffWetHeightProperty, cfg.cliffWetBandHeight);
         }
 
+        private void ApplyForestFloorShaderProperties(MaterialPropertyBlock properties)
+        {
+            ForestVegetationSettings cfg = GetForestSettings();
+            if (!cfg.enableForestFloorAO)
+            {
+                properties.SetFloat(ForestFloorAODarkeningProperty, 0f);
+                properties.SetFloat(ForestFloorAOStrengthProperty, 0f);
+                properties.SetColor(ForestFloorTintProperty, Color.white);
+                return;
+            }
+
+            properties.SetFloat(ForestFloorAODarkeningProperty, Mathf.Clamp(cfg.forestFloorAODarkening, 0f, 0.65f));
+            properties.SetFloat(ForestFloorAOStrengthProperty, Mathf.Clamp01(cfg.forestFloorAOStrength));
+            properties.SetColor(ForestFloorTintProperty, cfg.forestFloorTint);
+        }
+
         private void RefreshChunkMaterialProperties()
         {
             var terrainProperties = new MaterialPropertyBlock();
@@ -5827,6 +6096,7 @@ namespace TerraIncognita.World
                 ApplyTerrainBlendProperties(terrainProperties);
             }
             ApplyCoastalCliffShaderProperties(terrainProperties);
+            ApplyForestFloorShaderProperties(terrainProperties);
 
             foreach (GameObject chunkObject in loadedChunks.Values)
             {
